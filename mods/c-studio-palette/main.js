@@ -1,7 +1,8 @@
 // Spotlight-style palette: one input, one flat list of tabs and quick actions.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { spaces, panes, run, theme, props, closeOverlay, shared, setShared, focused, terminals } from "herdr";
+import { spaces, panes, run, theme, props, closeOverlay, shared, setShared, focused, terminals, agents, hc, notify } from "herdr";
+import { lastAnswer } from "./answer.js";
 import { togglePanel, pinDock, tabName, openLauncher, newTerminal, closeTab, dropPlaceholders, isPinned, togglePin } from "./kit.js";
 
 const ROW_H = 44;
@@ -52,6 +53,22 @@ const ACTIONS = [
   { label: "Command palette", hint: "⇧⌘P", icon: "›", go: () => run("app.palette") },
 ];
 
+// Copies what the agent last answered, read back from its screen (Copilot CLI and Claude Code).
+function copyAnswer(address, cx) {
+  cx.spawn(async (ac) => {
+    const [ls, read] = await Promise.all([hc(["ls", "--json"]), hc(["read", address, "--lines", "500", "--json"])]);
+    let text = null;
+    try {
+      const kind = JSON.parse(ls.stdout).terminals.find((t) => t.address === address)?.agent;
+      text = lastAnswer(JSON.parse(read.stdout).text, kind);
+    } catch {}
+    if (text) ac.write_to_clipboard(text);
+    notify(text
+      ? { title: "Answer copied", body: text.split("\n")[0].slice(0, 90), level: "success", timeout: 2500 }
+      : { title: "No answer to copy", body: "Only Copilot CLI and Claude Code answers are recognised.", level: "warning", timeout: 3000 });
+  }, { owner: null });
+}
+
 export default class StudioPalette extends View {
   init(_props, cx) {
     this.filter = "";
@@ -65,7 +82,7 @@ export default class StudioPalette extends View {
       this.filter = this.input.value(); this.at = 0; cx.notify();
     });
     this.input.on("submit", (_e, cx) => {
-      if (!this.renaming) return this.go(this.items()[this.at]);
+      if (!this.renaming) return this.go(this.items()[this.at], cx);
       const name = this.input.value().trim();
       this.close();
       if (name) run("tab.rename", { id: this.renaming.id, name });
@@ -121,7 +138,9 @@ export default class StudioPalette extends View {
       kind: "action", key: `agent:${a.name}`, label: `New ${a.name}`, sub: "Agent", icon: "✦", go: () => { run("tab.new", { name: a.name, argv: a.run }); dropPlaceholders(f?.space); },
     }));
     const pinItems = f?.tab ? [{ kind: "action", key: "act:pin", label: isPinned(f.tab) ? "Unpin tab" : "Pin tab", hint: "⌃⌘P", icon: "⌖", go: () => togglePin(f.tab) }] : [];
-    const acts = [...spaceItems, ...moveItems, ...agentItems, ...pinItems, ...ACTIONS.map((a) => ({ kind: "action", key: `act:${a.label}`, ...a }))];
+    const agent = f?.pane ? agents().find((a) => a.pane === f.pane) : null;
+    const copyItems = agent ? [{ kind: "action", key: "act:copy-answer", label: "Copy last answer", sub: "Agent", icon: "⧉", go: (cx) => copyAnswer(agent.address, cx) }] : [];
+    const acts = [...spaceItems, ...moveItems, ...agentItems, ...pinItems, ...copyItems, ...ACTIONS.map((a) => ({ kind: "action", key: `act:${a.label}`, ...a }))];
     const words = this.filter.toLowerCase().split(/\s+/).filter(Boolean);
     const list = this.scope ? tabs : [...tabs, ...parked, ...acts];
     if (!words.length && this.scope) return list;
@@ -161,11 +180,11 @@ export default class StudioPalette extends View {
     setShared(RECENT, [item.key, ...keep].slice(0, RECENT_MAX));
   }
 
-  go(item) {
+  go(item, cx) {
     if (!item) return;
     this.close();
     if (item.kind === "action") this.remember(item);
-    item.go();
+    item.go(cx);
   }
 
   render() {
@@ -182,7 +201,7 @@ export default class StudioPalette extends View {
       return h_flex().id(`sp-${this.top + i}`).h(ROW_H).mx(6).px(12).gap(12).items_center().rounded(10).cursor_pointer()
         .when(on, (el) => el.bg(t.selected))
         .hover((s) => s.bg(t.hover))
-        .on_click(() => this.go(item))
+        .on_click((_e, cx) => this.go(item, cx))
         .child(item.kind !== "action" ? dot(item.status) : div().w(14).flex_none().text_color(t.muted).child(item.icon))
         .child(div().flex_1().truncate().text_size(14.5).text_color(t.foreground).when(item.here, (d) => d.font_semibold()).child(item.label))
         .when(Boolean(item.pinned), (el) => el.child(svg("mods/workspace-chrome/pin.svg").size(12).flex_none().text_color(t.dim)))

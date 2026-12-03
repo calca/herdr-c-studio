@@ -1,6 +1,6 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, agents, panes, focused, exec, theme, run, window, keys, shared, setShared, notify, readTextFile, appHome, checking, openOverlay } from "herdr";
+import { spaces, agents, panes, focused, exec, theme, run, window, keys, shared, setShared, notify, readTextFile, appHome, checking, openOverlay, setBadge, layoutOptions, settings } from "herdr";
 import { togglePanel, moveTab, tabName, spaceColor } from "./kit.js";
 
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -183,6 +183,11 @@ export default class WorkspaceStatus extends View {
     const count = (st) => list.filter(a => a.status === st).length;
     const working = count("working"), needs = count("blocked");
     const idle = list.length - working - needs;
+    // The Dock icon counts the agents waiting for you (set on change, as Herdr asks).
+    // The Dock badge is opt-in (Settings › Look): macOS draws it big and red.
+    const on = layoutOptions().dock_badge ?? settings().layouts?.["c-studio"]?.dock_badge ?? false;
+    const badge = on && needs ? String(needs) : null;
+    if (badge !== this.badge && !checking()) { this.badge = badge; setBadge(badge); }
     // On the glass the theme's muted grey sinks into the desktop: a softened foreground reads better.
     const soft = t.foreground + "c0";
     const click = (el, id, action) => el.id(id).h(24).px(8).rounded(7).cursor_pointer()

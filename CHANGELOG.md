@@ -6,7 +6,11 @@ All notable changes to C-Studio. Versions follow [Semantic Versioning](https://s
 
 - `mods/c-studio-tasks` – Tasks panel beside Files / Changes (**T** in the tab bar, ⇧⌘T): a task board ([Kanzo](https://github.com/emanuele-em/kanzo) first) to hand tasks to agents and answer them. Pick a project (remembered per tab), filter All / Human / Agents and a status; open a task to read it and its comments, reply (⌘↵ sends), move it to another status, switch it between Human and Agents, send it to the agent beside (**Chat**) or start a **New session** with the same agent. ↗ opens the full board; Settings picks the provider. Providers are adapters (`providers/<name>.js`), so other boards, local or remote, can be added
 - Easier to see where you are: the pane header shows the agent's session title beside the program; the active tab has a stronger space-color tint, a thin border and a colored icon; the status bar starts with machine › space › session (Mac or the remote machine; click it to show or hide the spaces dock, like ⌘B)
-- Light theme, "paper": the dock, terminals and panels are near-white cards on a darker cream frame, with the desktop still showing through; darker secondary text and terminal greys, so it no longer reads flat and grey
+- Light theme, "parchment": warm Claude-style cream panels with near-black text and a terracotta cursor, on a see-through frame that lets the desktop show more; darker secondary text and terminal greys
+- Answer agents from Mission Control: a waiting agent's question and options show on its card; click an option or press 1–9 to send it
+- Mission Control moves smoothly: the selection fades, the answer block opens and closes, and cards fade in when they change group
+- "Copy last answer" in the palette (⌘K) copies the focused agent's last reply (Copilot CLI and Claude Code) without the tool output
+- Settings › Look › Dock badge (off by default) shows on the Dock icon how many agents need you; Status bar has a description
 - Needs Herdr 0.1.19. Files and Changes are now Herdr's own panels in their bare style (the C-Studio adapters are gone; install removes the old copies)
 - **Chat** in Tasks pastes the prompt into the agent beside as a draft: you read it and press Enter
 - Mission Control shows how long each agent has been in its state

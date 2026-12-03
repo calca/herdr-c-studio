@@ -313,7 +313,14 @@
             "hidden": true
           }
         }
-      }
+      },
+      "description": "The bar at the bottom: where you are, agents at work, search."
+    },
+    "dock_badge": {
+      "kind": "switch",
+      "label": "Dock badge",
+      "description": "Show on the Dock icon how many agents need you.",
+      "default": false
     }
   }
 }
