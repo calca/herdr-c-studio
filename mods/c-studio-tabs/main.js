@@ -12,7 +12,7 @@ const MAX_TABS = 4;
 const maxTabs = (w) => w >= 1200 ? MAX_TABS : w >= 1000 ? 3 : w >= 800 ? 2 : 1;
 const RECENT = "c-studio.recent";
 const SWITCH = "c-studio-switch";
-const PANELS = [["files", "F", "Files  ⇧⌘E"], ["changes", "C", "Changes  ⇧⌘G"]];
+const PANELS = [["files", "F", "Files  ⇧⌘E"], ["changes", "C", "Changes  ⇧⌘G"], ["tasks", "T", "Tasks  ⇧⌘T"]];
 
 // The selected look: 65% glass mixed with a little of the space color.
 function selectedBg(t) {
@@ -40,7 +40,7 @@ export default class Tabs extends View {
         const cmd = await nextCommand();
         if (cmd === "new") this.newTab();
         else if (cmd === "close") closeTab(focused()?.tab);
-        else if (cmd === "files" || cmd === "changes") togglePanel(cmd);
+        else if (cmd === "files" || cmd === "changes" || cmd === "tasks") togglePanel(cmd);
         else if (cmd === "waiting") this.nextWaiting();
         else if (cmd === "pin") togglePin(focused()?.tab);
         else if (cmd === "switch" || cmd === "switch_back") this.switcher(cmd === "switch" ? 1 : -1);
@@ -141,11 +141,14 @@ export default class Tabs extends View {
     this.swipe = 0;
   }
 
+  // Only crossing a threshold moves the dock: the first measure (a start, or coming back
+  // from Mission Control) keeps the dock as it was left, folded or yielded to the panel.
   autoDock(size) {
-    const wide = this.wide === undefined ? size.width >= WIDE_AT : size.width >= (this.wide ? NARROW_AT : WIDE_AT);
+    const first = this.wide === undefined;
+    const wide = first ? size.width >= WIDE_AT : size.width >= (this.wide ? NARROW_AT : WIDE_AT);
     if (wide === this.wide) return;
     this.wide = wide;
-    pinDock(wide);
+    if (!first) pinDock(wide);
   }
 
   // Shows or hides the spaces dock (⌘B); on, the icon takes the space color.

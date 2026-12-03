@@ -40,8 +40,11 @@ export default class StudioDock extends View {
     }
   }
 
+  // Reapplies the saved state on load; a dock folded for the panel stays marked so it comes back with it.
   apply(pinned) {
+    const yielded = shared("c-studio.dock-yielded") === true;
     pinDock(pinned);
+    if (yielded && !pinned) setShared("c-studio.dock-yielded", true);
   }
 
   // The edge between dock and terminals is draggable (Herdr's own resize):

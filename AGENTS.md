@@ -30,6 +30,10 @@ Guidance for coding agents working on C-Studio, a calm, macOS-style layout for
     status, switch and tabs. Change all copies together; `sync.sh` refuses to run if they differ.
   - Mods without `kit.js` (e.g. c-studio-mc) keep small local copies of what they need
     (`glass()`, icon drawing, title cleanup) — keep them in step with `kit.js`.
+  - `c-studio-tasks` has no `kit.js`. Its board providers live in `providers/<name>.js`
+    (`create(settings, deps)`); a new one also needs a line in `providers/index.js` and an entry
+    in `providers.json`. Tests: `node --test mods/c-studio-tasks/test/` (the adapter and the
+    agent choice are plain JS for that reason; Herdr calls stay in `agent.js` and `main.js`).
   - `c-studio-files` / `c-studio-changes` extend Herdr's built-in mods through a `base.js` copy.
     `base.js` is excluded from the repo; `install.sh` creates it from the installed Herdr.
 - **Themes:** edit only `c-studio-dark.json` / `c-studio-light.json`. `sync.sh` regenerates the

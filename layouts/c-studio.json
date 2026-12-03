@@ -91,6 +91,13 @@
                   "content": {
                     "mod": "c-studio-changes"
                   }
+                },
+                {
+                  "id": "tasks",
+                  "type": "block",
+                  "content": {
+                    "mod": "c-studio-tasks"
+                  }
                 }
               ],
               "active": "files"

@@ -15,7 +15,7 @@ Top to bottom:
   - Round buttons on the left of the tray:
     - ⌄ has a badge with the number of hidden tabs and lists them.
     - \+ opens a new terminal.
-  - Round **F** / **C** buttons on the right toggle the Files / Changes panel.
+  - Round **F** / **C** / **T** buttons on the right toggle the Files / Changes / Tasks panel.
 - **Body row** (10 px padding, 10 px gap):
   - **Sidebar (56–520 px).**
     - The spaces dock, one row per space: a color square with the initial, the name, and the space's tabs beneath it. Each tab row has a monochrome program icon, a name, a status dot or spinner, and an "ago" time.
@@ -79,7 +79,13 @@ Themes:
   - Tab / ⇧Tab (or ↑ / ↓) step while ⌃ is held; releasing ⌃ selects, Esc cancels. The list fades in after 140 ms, so a quick ⌃Tab just flips back.
   - `c-studio-tabs` records the recent order (`c-studio.recent`) and runs `switch` / `switch_back`, which open the popup or step it.
 - **Panel:**
-  - Toggled by F / C, ⇧⌘E / ⇧⌘G, or a click on +N −M.
+  - Toggled by F / C / T, ⇧⌘E / ⇧⌘G / ⇧⌘T, or a click on +N −M.
+  - **Tasks (`c-studio-tasks`):** three screens in the panel, each replacing the last (‹ or Esc goes back):
+    - List: project menu (remembered per tab in the mod's `localStorage`), icon filters All / Human / Agents, full-width status chips; rows are title, then priority dot, #id and (with All projects) the project; Human / Agents icon on the right edge, comment count beside it.
+    - Task: status chips and an Agents | Human switch (both saved at once, rolled back if the provider refuses), description (700 characters, then "Read more in the board ↗"), comments; reply (⌘↵) and Chat / New session stay at the bottom.
+    - Settings (gear): the provider and its address.
+    - Data comes from a provider adapter (`providers/<name>.js`; Kanzo talks to its HTTP API, live through `/api/events`). The address is `url` in `providers.json`, else the `port` in `~/kanzo/config.toml`, else 4242; `/api/ping` must answer `kanzo`.
+    - Chat types the task prompt into the terminal of the active tab (`hc send` + Enter). New session opens a tab with that tab's agent (`herdr-app do tab.new`), waits up to 10 s for it to report, then types the prompt.
   - Its state is remembered per space, and it folds when the window is narrower than 1100 px.
   - If dock + panel would leave the terminal under 900 px, opening the panel folds the dock (`c-studio.dock-yielded`); closing the panel pins it again, unless the dock was toggled meanwhile. `c-studio-tabs` publishes the window size (`c-studio.viewport`) from its render pass.
 - **Status bar:** clicking the branch copies it; ↑ pushes, ↓ runs `git pull --ff-only`.
@@ -131,7 +137,7 @@ Themes:
   - ⌘K / ⌘P palette;
   - ⌘. Mission Control (inside it, ⌘. and Esc go back);
   - ⌘T new tab, ⌘W close tab;
-  - ⇧⌘E files, ⇧⌘G changes;
+  - ⇧⌘E files, ⇧⌘G changes, ⇧⌘T tasks;
   - ⌘⇧ + arrows resize the pane.
 
 - **One scale for color and alpha** (keep new UI on it):
