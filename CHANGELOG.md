@@ -6,6 +6,7 @@ All notable changes to C-Studio. Versions follow [Semantic Versioning](https://s
 
 - `mods/c-studio-tasks` – Tasks panel beside Files / Changes (**T** in the tab bar, ⇧⌘T): a task board ([Kanzo](https://github.com/emanuele-em/kanzo) first) to hand tasks to agents and answer them. Pick a project (remembered per tab), filter All / Human / Agents and a status; open a task to read it and its comments, reply (⌘↵ sends), move it to another status, switch it between Human and Agents, send it to the agent beside (**Chat**) or start a **New session** with the same agent. ↗ opens the full board; Settings picks the provider. Providers are adapters (`providers/<name>.js`), so other boards, local or remote, can be added
 - Easier to see where you are: the pane header shows the agent's session title beside the program; the active tab has a stronger space-color tint, a thin border and a colored icon; the status bar starts with machine › space › session (Mac or the remote machine; click it to show or hide the spaces dock, like ⌘B)
+- Light theme, "paper": the dock, terminals and panels are near-white cards on a darker cream frame, with the desktop still showing through; darker secondary text and terminal greys, so it no longer reads flat and grey
 - Coming back from Mission Control keeps the spaces dock as you left it (folded, pinned, or folded for the panel)
 
 ## [0.1.0] – 2026-11-27
