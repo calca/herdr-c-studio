@@ -85,7 +85,7 @@ Themes:
     - Task: status chips and an Agents | Human switch (both saved at once, rolled back if the provider refuses), description (700 characters, then "Read more in the board ↗"), comments; reply (⌘↵) and Chat / New session stay at the bottom.
     - Settings (gear): the provider and its address.
     - Data comes from a provider adapter (`providers/<name>.js`; Kanzo talks to its HTTP API, live through `/api/events`). The address is `url` in `providers.json`, else the `port` in `~/kanzo/config.toml`, else 4242; `/api/ping` must answer `kanzo`.
-    - Chat types the task prompt into the terminal of the active tab (`hc send` + Enter). New session opens a tab with that tab's agent (`herdr-app do tab.new`), waits up to 10 s for it to report, then types the prompt.
+    - Chat sends the task prompt to the agent in the active tab (`hc send`, which presses Enter itself); it is off when that tab runs a plain shell. New session opens a tab with that tab's agent (`herdr-app do tab.new`), waits up to 10 s for it to report, then sends the prompt; beside a shell it opens a terminal and types nothing.
   - Its state is remembered per space, and it folds when the window is narrower than 1100 px.
   - If dock + panel would leave the terminal under 900 px, opening the panel folds the dock (`c-studio.dock-yielded`); closing the panel pins it again, unless the dock was toggled meanwhile. `c-studio-tabs` publishes the window size (`c-studio.viewport`) from its render pass.
 - **Status bar:** clicking the branch copies it; ↑ pushes, ↓ runs `git pull --ff-only`.

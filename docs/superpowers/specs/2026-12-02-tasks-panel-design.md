@@ -71,3 +71,4 @@ Exact sizes, colors and motion follow RECIPE.md and the Files/Changes panels.
   Human / Agents icon on the right. Filters are icons; status chips fill the row.
 - The reply is multi-line (Enter breaks the line, ⌘↵ sends).
 - The project is remembered per tab, with no automatic choice from the folder.
+- Review: `hc send` presses Enter itself, so prompts go only to agents (Chat is off beside a shell; New session there opens a terminal and types nothing). A board that answers the ping but fails to load is retried like one that is down.

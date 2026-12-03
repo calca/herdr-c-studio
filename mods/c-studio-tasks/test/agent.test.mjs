@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { sessionArgs } from "../agent-args.js";
+import { sessionArgs, sameTerminal } from "../agent-args.js";
 
 const KNOWN = [
   { key: "claude", name: "Claude Code", run: ["claude"], installed: true },
@@ -23,4 +23,12 @@ test("a shell beside opens a shell", () => {
 
 test("nothing beside opens a shell in the current space", () => {
   assert.deepEqual(sessionArgs(null, KNOWN), { agent: false });
+});
+
+test("an agent address matches its terminal, here or on another machine", () => {
+  assert.equal(sameTerminal("t6n", "t6n"), true);
+  assert.equal(sameTerminal("mini/t6n", "t6n"), true);
+  assert.equal(sameTerminal("t16n", "t6n"), false);
+  assert.equal(sameTerminal("at6n", "t6n"), false);
+  assert.equal(sameTerminal(undefined, "t6n"), false);
 });

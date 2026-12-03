@@ -80,7 +80,7 @@ export default class Tasks extends View {
     cx.spawn(async (cx) => {
       if (!p) { this.state = "none"; return cx.notify(); }
       if (!(await p.available())) {
-        if (seq === this.seq) { this.state = "down"; this.retryAt = Date.now() + RETRY_MS; cx.notify(); }
+        if (seq === this.seq) { this.state = "down"; this.error = null; this.retryAt = Date.now() + RETRY_MS; cx.notify(); }
         return;
       }
       try {
@@ -90,7 +90,8 @@ export default class Tasks extends View {
         if (this.project && !projects.some((x) => x.id === this.project)) this.pick("project", null, cx);
         if (this.open) await this.loadTask(this.open, seq);
       } catch (e) {
-        if (seq === this.seq) this.error = String(e.message ?? e);
+        // Answering but failing (a restart, an older board): retry like a board that is down.
+        if (seq === this.seq) { this.error = String(e.message ?? e); if (this.state !== "ok") { this.state = "down"; this.retryAt = Date.now() + RETRY_MS; } }
       }
       cx.notify();
     });
@@ -110,7 +111,8 @@ export default class Tasks extends View {
     const want = this.byTab[tab] || null;
     if (want === this.project) return;
     this.project = want; this.open = null; this.detail = null; this.menu = null;
-    if (this.state === "ok") this.load(cx);
+    // Also while loading: the seq guard drops the answer for the old project.
+    if (this.state !== "none") this.load(cx);
     cx.notify();
   }
 
@@ -180,8 +182,10 @@ export default class Tasks extends View {
   act(kind, task, cx) {
     this.note = null;
     cx.spawn(async (cx) => {
-      try { await (kind === "chat" ? sendToChat(this.p.prompt(task)) : newSession(this.p.prompt(task), (ms) => cx.sleep(ms))); }
-      catch (e) { this.note = String(e.message ?? e); }
+      try {
+        if (kind === "chat") await sendToChat(this.p.prompt(task));
+        else if (!(await newSession(this.p.prompt(task), (ms) => cx.sleep(ms)))) this.note = "No agent beside: opened a terminal, nothing typed";
+      } catch (e) { this.note = String(e.message ?? e); }
       cx.notify();
     });
   }
@@ -322,6 +326,7 @@ export default class Tasks extends View {
     if (this.state === "down") {
       return v_flex().p(14).gap(10).text_color(t.dim)
         .child(div().child(`${this.p?.name ?? this.name} is not answering at ${this.p?.url ?? "?"}`))
+        .when(Boolean(this.error), (e) => e.child(div().text_size(11).text_color(t.ansi1).child(this.error)))
         .when(Boolean(this.p?.start), (e) => e.child(h_flex().child(this.button(t, "tasks-start", ICON("play"), "Start it in the background",
           (cx) => cx.spawn(async (cx) => { await this.p.start(); await cx.sleep(800); this.load(cx); }), { label: `Start ${this.p.name}` }))));
     }
