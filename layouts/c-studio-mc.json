@@ -1,7 +1,9 @@
 {
   "id": "root",
   "type": "column",
-  "background": "canvas",
+  "title": "C-Studio Mission Control",
+  "preview": "layouts/c-studio-mc.svg",
+  "background": "background",
   "theme": {
     "light": "c-studio-light",
     "dark": "c-studio-dark"

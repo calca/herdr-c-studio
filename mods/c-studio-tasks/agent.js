@@ -1,6 +1,7 @@
 // Hands a task's prompt to an agent: the one in the terminal beside, or a new session.
-// `hc send` pastes and presses Enter, so only agents get the prompt: a shell would run it.
-import { panes, spaces, agents, shared, exec } from "herdr";
+// Chat pastes it as a draft you send yourself; a new session gets it sent (`hc send`
+// pastes and presses Enter). Only agents get a prompt: a shell would run it.
+import { panes, spaces, agents, shared, exec, run } from "herdr";
 import { sessionArgs, sameTerminal } from "./agent-args.js";
 
 const WAIT_MS = 10000;
@@ -26,10 +27,18 @@ async function send(terminal, text) {
   if (r.code !== 0) throw new Error((r.stderr || r.stdout || "hc send failed").trim());
 }
 
-export async function sendToChat(prompt) {
+const pbcopy = (text) => exec("sh", ["-c", 'printf %s "$1" | pbcopy', "sh", text]);
+
+// hc has no paste without Enter: the prompt goes through the clipboard, which is put back after.
+export async function sendToChat(prompt, sleep) {
   const b = beside();
   if (!b || !isAgent(b.terminal)) throw new Error("No agent beside");
-  await send(b.terminal, prompt);
+  const before = await exec("pbpaste", []);
+  await pbcopy(prompt);
+  run("pane.focus", { terminal: b.terminal });
+  run("terminal.paste");
+  await sleep(500);
+  if (before.code === 0) await pbcopy(before.stdout);
 }
 
 // Returns false when it opened a plain terminal (nothing typed).

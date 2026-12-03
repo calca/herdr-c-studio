@@ -26,7 +26,7 @@ Top to bottom:
       - the pane's name (`pane.rename`), else the program, muted, then · and the agent's session title in semibold (the tab's name, or the agent title without its " - <Agent>" suffix; left out when it only repeats the program); the repo-relative folder and git branch;
       - a spinner while working;
       - split-right, split-down, zoom and close buttons that fade in on hover.
-  - **Side panel (hidden by default, 280–700 px, radius 16, no outline).** Thin adapters around Herdr's `files` and `changes` mods remove the inner border; install copies their base views from the user's Herdr installation.
+  - **Side panel (hidden by default, 280–700 px, radius 16, no outline).** Herdr's own `files` and `changes` panels with `props: {bare: true}` (no border, radius or background of their own; 32 px header), so they sit on the panel's glass. The Tasks header matches them.
 - **Status bar (36 px).**
   - Where you are: a monitor icon and "Mac" (a remote space: a server icon and the machine name) › space dot and name › session title. Click it to show or hide the spaces dock.
   - Working, needs-you and idle counts.
@@ -105,6 +105,7 @@ Themes:
     - hidden `panel` column with a `panel-body` stack of `files` / `changes`.
   - A floating `dock` copy that draws nothing and only handles ⌘B: Herdr paints a floating block's frame with the solid theme background, so it can't be glass.
   - Glass: root `window_blur: true`, transparent `colors.background`, and `canvas` at 55% (dark) or 69% (light, a darker cream `#e9e5da`). Spaces, the main terminal block, Files/Changes and the Mission Control panel use `studio-glass` (dark: canvas RGB, alpha `5a`, for 90% measured frame opacity; light: near-white `#fdfcf8` at 85%). In the light theme the panels are paper cards on a darker cream frame, so they keep their depth over a dark desktop while it still shows through; its secondary text is darker (`muted #5e5c56`, `dim #8a877f`, ANSI 7/8 `#7a7a75`/`#55554f`). Leave the pane background unset and `terminal_opacity: 0`. Tabs and round header buttons stay at 60% glass, 65% on hover or mixed 30% with the space color when selected.
+- **Look options (root `options` in `c-studio.json`, Settings › Look):** Density `airy`/`compact` (compact: body padding and gap 6, main and pane radius 10, panel radius 12); Transparency `high`/`medium`/`low`/`off` (default `medium`; sets root, main and panel backgrounds to `canvas`/`studio-glass`, `canvas-medium`/`glass-medium`, `canvas-low`/`glass-low` or `chrome`/`surface`; the docked spaces dock and Mission Control read the same choice, Mission Control through `settings().layouts["c-studio"]` since its own layout has no options, and paint its `canvas` itself on a transparent root); Focus border `accent`/`subtle` (subtle: `muted`); Status bar switch (off hides `status`). Each is a `set` patch by node id; choices are saved in settings.json under `layouts.c-studio`. Root `title` and `preview` (`layouts/c-studio.svg`, `layouts/c-studio-mc.svg`, 144×92) name and draw both layouts in Settings. Theme levels: dark canvas `#1f1e1d` at `8c`/`b3`/`d9` and glass at `5a`/`80`/`a6`; light canvas `#e9e5da` at `b0`/`cc`/`e6` and glass `#fdfcf8` at `d8`/`e6`/`f2` (high/medium/low).
 - **Layout `layouts/c-studio-mc.json`:** the root look of `c-studio.json` (theme, fonts, `titlebar: "none"`, `window_blur`) around one `c-studio-mc` block. Mission Control is a layout, not an overlay: Herdr has no backdrop blur, so only an empty window lets the frosted glass show; an overlay would show the terminals through it. `layout.switch` opens it and goes back to `c-studio`; the theme picker's accent stays with `c-studio`.
 - **Mods:**
   - `c-studio-dock`, `c-studio-tabs`, `c-studio-pane` (a clone of `pane`), `c-studio-status` (a clone of `workspace-status`), `c-studio-toast` (a clone of `toast`);
@@ -156,7 +157,7 @@ Themes:
 - **macOS only.**
   - The keys use ⌘, and the glyphs in the UI are hardcoded ⌘ ⌥ ⇧.
   - On Linux and Windows `cmd` becomes Ctrl, which clashes with terminal keys.
-  - Tested on Herdr 0.1.18 (`veil` and link line/column need it).
+  - Tested on Herdr 0.1.19 (`bare` panels, layout options and `AgentInfo.since` need it).
 - **`space.colors` is shared** with Herdr's `spaces` / `picker` mods: write it by merging, and never delete it.
 - **Sizes and counts:**
   - The tray shows at most 4 tabs: 3 under 1200 px, 2 under 1000, 1 under 800 (`maxTabs` in `c-studio-tabs`).

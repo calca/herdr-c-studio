@@ -183,7 +183,7 @@ export default class Tasks extends View {
     this.note = null;
     cx.spawn(async (cx) => {
       try {
-        if (kind === "chat") await sendToChat(this.p.prompt(task));
+        if (kind === "chat") await sendToChat(this.p.prompt(task), (ms) => cx.sleep(ms));
         else if (!(await newSession(this.p.prompt(task), (ms) => cx.sleep(ms)))) this.note = "No agent beside: opened a terminal, nothing typed";
       } catch (e) { this.note = String(e.message ?? e); }
       cx.notify();
@@ -217,9 +217,10 @@ export default class Tasks extends View {
   header(t) {
     const screen = this.screen();
     const board = this.p ? () => exec("open", [this.p.boardUrl(this.open ? this.detail?.project ?? this.project : this.project, this.open)]) : null;
-    return h_flex().flex_none().h(42).px(10).gap(4).items_center()
+    // Same header as Herdr's bare Files / Changes beside it: 32 px, 12.5 medium, text at 14 px.
+    return h_flex().flex_none().h(32).px(10).gap(4).items_center()
       .when(screen !== "list", (e) => e.child(this.button(t, "tasks-back", CHROME("chevron-left"), "Back to the tasks", (cx) => this.back(cx))))
-      .child(div().pl(screen === "list" ? 2 : 0).font_semibold().text_size(13).child(screen === "settings" ? "Settings" : "Tasks"))
+      .child(div().pl(screen === "list" ? 4 : 0).font_medium().text_size(12.5).child(screen === "settings" ? "Settings" : "Tasks"))
       .child(div().flex_1())
       .when(Boolean(board) && screen !== "settings", (e) => e.child(this.button(t, "tasks-board", ICON("external"), "Open the full board", () => board())))
       .child(this.button(t, "tasks-settings", CHROME("settings"), "Settings",
@@ -300,7 +301,7 @@ export default class Tasks extends View {
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Textarea.new(this.input).w_full().text_size(12).text_color(t.foreground)))
           .child(this.button(t, "tasks-send", ICON("send"), "Comment", (cx) => this.send(cx), { disabled: !canSend })))
         .child(h_flex().gap(6)
-          .child(this.button(t, "tasks-chat", ICON("play"), target ? `Send to ${target}` : "No terminal beside", (cx) => this.act("chat", task, cx), { label: "Chat", disabled: !target, grow: true }))
+          .child(this.button(t, "tasks-chat", ICON("play"), target ? `Paste into ${target} as a draft; you press Enter` : "No agent beside", (cx) => this.act("chat", task, cx), { label: "Chat", disabled: !target, grow: true }))
           .child(this.button(t, "tasks-session", CHROME("plus"), "Start a new session on this task", (cx) => this.act("session", task, cx), { label: "New session", grow: true })))
         .when(Boolean(this.note), (e) => e.child(div().text_size(11).text_color(t.ansi1).child(this.note))));
   }

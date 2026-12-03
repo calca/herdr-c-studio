@@ -3,10 +3,18 @@
 // terminals step aside and the window glass shows behind the cards.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, agents, panes, run, theme, shared, setShared, window } from "herdr";
+import { spaces, agents, panes, run, theme, shared, setShared, window, layoutOptions, settings } from "herdr";
 
 const SCOPE = "c-studio-mc.space";
 const OUT = 180;
+// Settings › Look › Transparency (c-studio's option; read from settings.json outside that layout).
+const LEVEL = { high: ["canvas", "studio-glass"], medium: ["canvas-medium", "glass-medium"], low: ["canvas-low", "glass-low"], off: ["chrome", "surface"] };
+function level(t) {
+  const v = layoutOptions().transparency ?? settings()?.layouts?.["c-studio"]?.transparency ?? "medium";
+  const [canvas, glass] = LEVEL[v] ?? LEVEL.medium;
+  return { canvas: t[canvas] ?? t.canvas, glass: t[glass] ?? t.canvas.slice(0, 7) + "5a" };
+}
+
 const COLUMNS = [
   ["blocked", "Needs you"],
   ["working", "Working"],
@@ -32,6 +40,16 @@ function icon(p, size, color) {
   return p.tint || /\.svg$/i.test(p.icon) ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
+// How long an agent has been in its state ("since": when its reported state last changed).
+function ago(ms) {
+  if (!ms) return "";
+  const m = Math.max(0, Math.floor((Date.now() - ms) / 60000));
+  if (m < 1) return "<1m";
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
+}
+
 export default class MissionControl extends View {
   init(_props, cx) {
     this.handle = cx.focus_handle();
@@ -42,6 +60,7 @@ export default class MissionControl extends View {
     this.leaving = false;
     this.idleOpen = true;
     cx.timer.after(30, (c) => { if (!this.leaving) { this.shown = true; c.notify(); } });
+    cx.timer.every(20000, (c) => c.notify());
   }
 
   // Let the content fade before switching layouts.
@@ -104,7 +123,8 @@ export default class MissionControl extends View {
         .child(v_flex().flex_1().min_w(0).gap(6)
           .child(h_flex().gap(9).items_center()
             .child(icon(a.program, 17, on ? fg : t.muted))
-            .child(div().flex_1().truncate().text_size(14).font_medium().when(on, (d) => d.font_semibold()).text_color(on ? fg : t.muted).child(name)))
+            .child(div().flex_1().truncate().text_size(14).font_medium().when(on, (d) => d.font_semibold()).text_color(on ? fg : t.muted).child(name))
+            .child(div().flex_none().text_size(11.5).text_color(t.dim).child(ago(a.since))))
           .child(h_flex().gap(8).items_center().text_size(11.5).text_color(t.muted)
             .child(div().flex_1().truncate().child(where(a)))
             .child(div().flex_none().text_color(on ? t.muted : t.dim).child(on ? "↩ go" : scope ? "" : a.space_name))));
@@ -135,7 +155,7 @@ export default class MissionControl extends View {
         .child(s ? s.name : "All");
     };
 
-    return v_flex().id("c-studio-mc").track_focus(this.handle).size_full()
+    return v_flex().id("c-studio-mc").track_focus(this.handle).size_full().bg(level(t).canvas)
       .on_key_down((e, cx) => {
         const k = e.key, n = Math.max(1, ordered.length);
         if (k === "escape" || (k === "." && e.modifiers.platform)) return this.close(cx);
@@ -162,7 +182,7 @@ export default class MissionControl extends View {
           .bg(glass(t, 0.6)).text_color(t.muted).hover((h) => h.bg(glass(t, 0.65)).text_color(fg))
           .on_mouse_down("left", stop).on_click((_e, cx) => this.close(cx)).child(svg("mods/workspace-chrome/x.svg").size(15))))
       // The dark panel, like the spaces dock.
-      .child(v_flex().id("mc-panel").flex_1().min_h(0).mt(10).mx(12).mb(12).rounded(16).bg(t["studio-glass"] ?? t.canvas.slice(0, 7) + "5a")
+      .child(v_flex().id("mc-panel").flex_1().min_h(0).mt(10).mx(12).mb(12).rounded(16).bg(level(t).glass)
         .child(v_flex().id("mc-body").flex_1().min_h(0).overflow_y_scroll().px(20).py(18).gap(24)
           .opacity(this.shown ? 1 : 0).transition("opacity", fade)
           .children([...COLUMNS, ["idle", "Idle"]].map(section).filter(Boolean))

@@ -34,8 +34,7 @@ Guidance for coding agents working on C-Studio, a calm, macOS-style layout for
     (`create(settings, deps)`); a new one also needs a line in `providers/index.js` and an entry
     in `providers.json`. Tests: `node --test mods/c-studio-tasks/test/` (the adapter and the
     agent choice are plain JS for that reason; Herdr calls stay in `agent.js` and `main.js`).
-  - `c-studio-files` / `c-studio-changes` extend Herdr's built-in mods through a `base.js` copy.
-    `base.js` is excluded from the repo; `install.sh` creates it from the installed Herdr.
+  - Files / Changes are Herdr's own mods with `bare: true` in the layout; no local copies.
 - **Themes:** edit only `c-studio-dark.json` / `c-studio-light.json`. `sync.sh` regenerates the
   six accent variants of each from them; new colors (like `studio-glass`) go in the base themes.
 - **Glass:** panels use the theme color `studio-glass` (90% frame opacity; the light theme is more opaque, or it goes grey over a dark desktop); terminals use

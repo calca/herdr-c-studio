@@ -1,6 +1,8 @@
 {
   "id": "root",
   "type": "column",
+  "title": "C-Studio",
+  "preview": "layouts/c-studio.svg",
   "children": [
     {
       "id": "tabs",
@@ -82,14 +84,20 @@
                   "id": "files",
                   "type": "block",
                   "content": {
-                    "mod": "c-studio-files"
+                    "mod": "files",
+                    "props": {
+                      "bare": true
+                    }
                   }
                 },
                 {
                   "id": "changes",
                   "type": "block",
                   "content": {
-                    "mod": "c-studio-changes"
+                    "mod": "changes",
+                    "props": {
+                      "bare": true
+                    }
                   }
                 },
                 {
@@ -165,5 +173,147 @@
   ],
   "toast": "c-studio-toast",
   "window_blur": true,
-  "terminal_opacity": 0
+  "terminal_opacity": 0,
+  "options": {
+    "density": {
+      "kind": "choice",
+      "label": "Density",
+      "description": "Margins, gaps and corner radius around the panes.",
+      "default": "airy",
+      "choices": [
+        {
+          "value": "airy",
+          "label": "Airy"
+        },
+        {
+          "value": "compact",
+          "label": "Compact"
+        }
+      ],
+      "set": {
+        "compact": {
+          "work-body": {
+            "padding": [
+              6,
+              6
+            ],
+            "gap": 6
+          },
+          "main": {
+            "radius": 10,
+            "content": {
+              "pane": {
+                "radius": 10,
+                "gap": 6
+              }
+            }
+          },
+          "panel": {
+            "radius": 12
+          }
+        }
+      }
+    },
+    "transparency": {
+      "kind": "choice",
+      "label": "Transparency",
+      "description": "How much of the desktop shows through the window.",
+      "default": "medium",
+      "choices": [
+        {
+          "value": "high",
+          "label": "High"
+        },
+        {
+          "value": "medium",
+          "label": "Medium"
+        },
+        {
+          "value": "low",
+          "label": "Low"
+        },
+        {
+          "value": "off",
+          "label": "Off"
+        }
+      ],
+      "set": {
+        "medium": {
+          "root": {
+            "background": "canvas-medium"
+          },
+          "main": {
+            "background": "glass-medium"
+          },
+          "panel": {
+            "background": "glass-medium"
+          }
+        },
+        "low": {
+          "root": {
+            "background": "canvas-low"
+          },
+          "main": {
+            "background": "glass-low"
+          },
+          "panel": {
+            "background": "glass-low"
+          }
+        },
+        "off": {
+          "root": {
+            "background": "chrome"
+          },
+          "main": {
+            "background": "surface"
+          },
+          "panel": {
+            "background": "surface"
+          }
+        }
+      }
+    },
+    "focus": {
+      "kind": "choice",
+      "label": "Focus border",
+      "description": "How the focused pane is outlined.",
+      "default": "accent",
+      "choices": [
+        {
+          "value": "accent",
+          "label": "Accent"
+        },
+        {
+          "value": "subtle",
+          "label": "Subtle"
+        }
+      ],
+      "set": {
+        "subtle": {
+          "main": {
+            "content": {
+              "pane": {
+                "focus": {
+                  "width": 1,
+                  "color": "muted"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "status_bar": {
+      "kind": "switch",
+      "label": "Status bar",
+      "default": true,
+      "set": {
+        "off": {
+          "status": {
+            "hidden": true
+          }
+        }
+      }
+    }
+  }
 }

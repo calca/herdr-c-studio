@@ -36,6 +36,10 @@
     "dim": "#8a877f",
     "canvas": "#e9e5dab0",
     "studio-glass": "#fdfcf8d8",
+    "canvas-medium": "#e9e5dacc",
+    "canvas-low": "#e9e5dae6",
+    "glass-medium": "#fdfcf8e6",
+    "glass-low": "#fdfcf8f2",
     "background": "#faf9f500",
     "surface": "#faf9f5",
     "border": "#1414132b"

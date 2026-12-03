@@ -32,7 +32,6 @@ export default class WorkspaceStatus extends View {
     this.diff = null;
     // Git polls only while the window shows; it catches up within 5 s of coming back.
     cx.timer.every(5000, (c) => { if (window()?.visible !== false) this.refresh(c); });
-    cx.timer.every(250, () => { if (window()?.visible !== false) this.syncAccent(); });
     if (!checking()) {
       cx.timer.after(8000, (c) => this.checkUpdate(c));
       cx.timer.every(30 * 60 * 1000, (c) => this.checkUpdate(c));
@@ -174,6 +173,8 @@ export default class WorkspaceStatus extends View {
       cx.spawn(async (c) => { await moveTab(move.tab, move.space); c.notify(); });
     }
     if (JSON.stringify(this.where()) !== this.at) this.refresh(cx);
+    // Renders follow space changes (spaces() is live), so the accent follows without polling.
+    this.syncAccent();
     const space = spaces().find(s => s.active);
     const tab = space?.tabs.find((c) => c.active);
     const machine = space?.machine;

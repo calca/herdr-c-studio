@@ -51,7 +51,7 @@ Spaces, terminals, Files/Changes and the central Mission Control panel use the s
 
 ## Requirements
 
-- macOS and [Herdr.app](https://herdr.app) 0.1.18 or later (the key bindings use ⌘)
+- macOS and [Herdr.app](https://herdr.app) 0.1.19 or later (the key bindings use ⌘)
 - Herdr's built-in `files`, `changes` and `workspace-chrome` mods (shipped with the app; the side panel and some icons come from them)
 - `python3` for `install.sh` (merges the key bindings)
 - Optional: [Visual Studio Code](https://code.visualstudio.com) for ⌘-click on code files

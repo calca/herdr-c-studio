@@ -1,7 +1,15 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { spaces, agents, panes, theme, run, props, placement, shared, setShared, nextCommand, keys, layout, openOverlay } from "herdr";
+import { spaces, agents, panes, theme, run, props, placement, shared, setShared, nextCommand, keys, layout, openOverlay, layoutOptions, settings } from "herdr";
 import { glass, SIDEBAR, dockWidth, find, pinDock, tabName, newTerminal, spaceColor, closeTab, moveTab, setSpaceColor, MARK, SPACE_COLORS, programIcon, isPinned, reorderTab } from "./kit.js";
+
+// Settings › Look › Transparency (c-studio's option; read from settings.json outside that layout).
+const LEVEL = { high: ["canvas", "studio-glass"], medium: ["canvas-medium", "glass-medium"], low: ["canvas-low", "glass-low"], off: ["chrome", "surface"] };
+function level(t) {
+  const v = layoutOptions().transparency ?? settings()?.layouts?.["c-studio"]?.transparency ?? "medium";
+  const [canvas, glass] = LEVEL[v] ?? LEVEL.medium;
+  return { canvas: t[canvas] ?? t.canvas, glass: t[glass] ?? t.canvas.slice(0, 7) + "5a" };
+}
 
 
 const FOLDED = "dock.folded";
@@ -274,7 +282,7 @@ export default class StudioDock extends View {
       })
       .relative()
       .when(Boolean(moving && this.pointer), (el) => el.child(this.ghost(t)))
-      .when(this.docked, (el) => el.h_full().min_h(0).bg(t["studio-glass"] ?? t.canvas.slice(0, 7) + "5a").rounded(16)
+      .when(this.docked, (el) => el.h_full().min_h(0).bg(level(t).glass).rounded(16)
         .when(!this.returning, (d) => d.opacity(this.faded ? 0 : 1).transition("opacity", { duration: 280, easing: "ease-out" })))
       .child(
         h_flex().id("dock-head").flex_none().h(30).px(8).items_center().gap(10)
