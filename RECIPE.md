@@ -11,7 +11,7 @@ Top to bottom:
 - **Tab bar (48 px, window drag area).**
   - No title bar; the traffic lights sit at (18, 22).
   - Tabs are centered in one rounded tray, with at most 4 visible; the active tab is always shown.
-  - The active tab is a soft pill tinted with its space's color. Each tab shows its status dot first, then the agent session title or the program name.
+  - The active tab is a soft pill tinted with its space's color (30% mix), with a thin space-color border and a space-colored program icon. Each tab shows its status dot first, then the agent session title or the program name.
   - Round buttons on the left of the tray:
     - ⌄ has a badge with the number of hidden tabs and lists them.
     - \+ opens a new terminal.
@@ -23,12 +23,12 @@ Top to bottom:
   - **Main.** The active tab's panes:
     - The pane background is `background`, with a 1 px `border` and a 1 px `accent` border on focus. Radius 14, 10 px gap; a lone pane keeps its chrome. `veil: 0.35` fades the panes you are not in.
     - Each pane has a 36 px header (`c-studio-pane`) showing:
-      - the pane's name (`pane.rename`), else the program; the repo-relative folder and git branch;
+      - the pane's name (`pane.rename`), else the program, muted, then · and the agent's session title in semibold (the tab's name, or the agent title without its " - <Agent>" suffix; left out when it only repeats the program); the repo-relative folder and git branch;
       - a spinner while working;
       - split-right, split-down, zoom and close buttons that fade in on hover.
   - **Side panel (hidden by default, 280–700 px, radius 16, no outline).** Thin adapters around Herdr's `files` and `changes` mods remove the inner border; install copies their base views from the user's Herdr installation.
 - **Status bar (36 px).**
-  - A monitor icon for this computer (tooltip "This computer"); a remote space shows a server icon and the machine name.
+  - Where you are: a monitor icon and "Mac" (a remote space: a server icon and the machine name) › space dot and name › session title. Click it to show or hide the spaces dock.
   - Working, needs-you and idle counts.
   - The branch, with ↑ahead ↓behind.
   - +N −M diff stats for the focused pane's repo.
@@ -104,7 +104,7 @@ Themes:
     - `main` block with `tab: "active"` and a `pane` style plus a header mod;
     - hidden `panel` column with a `panel-body` stack of `files` / `changes`.
   - A floating `dock` copy that draws nothing and only handles ⌘B: Herdr paints a floating block's frame with the solid theme background, so it can't be glass.
-  - Glass: root `window_blur: true`, transparent `colors.background`, and `canvas` at 55% (dark) or 88% (light). Spaces, the main terminal block, Files/Changes and the Mission Control panel use `studio-glass` (canvas RGB, alpha `5a` dark, `c7` light) for 90% measured frame opacity in the dark theme. The light theme is more opaque because a light glass over a dark desktop turns muddy grey. Leave the pane background unset and `terminal_opacity: 0`. Tabs and round header buttons stay at 60% glass, 65% on hover or mixed with the space color when selected.
+  - Glass: root `window_blur: true`, transparent `colors.background`, and `canvas` at 55% (dark) or 88% (light). Spaces, the main terminal block, Files/Changes and the Mission Control panel use `studio-glass` (canvas RGB, alpha `5a` dark, `c7` light) for 90% measured frame opacity in the dark theme. The light theme is more opaque because a light glass over a dark desktop turns muddy grey. Leave the pane background unset and `terminal_opacity: 0`. Tabs and round header buttons stay at 60% glass, 65% on hover or mixed 30% with the space color when selected.
 - **Layout `layouts/c-studio-mc.json`:** the root look of `c-studio.json` (theme, fonts, `titlebar: "none"`, `window_blur`) around one `c-studio-mc` block. Mission Control is a layout, not an overlay: Herdr has no backdrop blur, so only an empty window lets the frosted glass show; an overlay would show the terminals through it. `layout.switch` opens it and goes back to `c-studio`; the theme picker's accent stays with `c-studio`.
 - **Mods:**
   - `c-studio-dock`, `c-studio-tabs`, `c-studio-pane` (a clone of `pane`), `c-studio-status` (a clone of `workspace-status`), `c-studio-toast` (a clone of `toast`);

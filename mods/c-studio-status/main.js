@@ -1,7 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { spaces, agents, panes, focused, exec, theme, run, window, keys, shared, setShared, notify, readTextFile, appHome, checking, openOverlay } from "herdr";
-import { togglePanel, moveTab } from "./kit.js";
+import { togglePanel, moveTab, tabName, spaceColor } from "./kit.js";
 
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 // Space color -> theme variant, so the focus border (accent) follows the space.
@@ -175,6 +175,8 @@ export default class WorkspaceStatus extends View {
     }
     if (JSON.stringify(this.where()) !== this.at) this.refresh(cx);
     const space = spaces().find(s => s.active);
+    const tab = space?.tabs.find((c) => c.active);
+    const machine = space?.machine;
     const update = shared(UPDATE);
     const list = agents();
     const count = (st) => list.filter(a => a.status === st).length;
@@ -188,9 +190,15 @@ export default class WorkspaceStatus extends View {
     const pill = (id, color, text, match) => click(h_flex().gap(6).items_center(), id, () => this.goTo(match))
       .child(div().size(6).rounded(3).bg(color)).child(div().text_color(color).child(text));
     return h_flex().size_full().px(8).gap(6).items_center().text_size(12.5).text_color(soft)
-      .child(space?.machine
-        ? div().px(8).child(label("server", space.machine))
-        : div().id("status-machine").h(24).px(8).flex().items_center().tooltip("This computer").child(svg("mods/workspace-chrome/monitor.svg").size(13)))
+      // Where you are: machine › space › session, for when the dock is folded. Click: the dock.
+      .when(Boolean(tab), el => el.child(click(h_flex().min_w(0).flex_shrink_1().gap(6).items_center(), "status-where", () => run("c-studio-dock.toggle")).tooltip("Spaces  ⌘B")
+        .child(svg(`mods/workspace-chrome/${machine ? "server" : "monitor"}.svg`).size(13).flex_none())
+        .child(div().flex_none().max_w(120).truncate().child(machine ?? "Mac"))
+        .child(div().flex_none().text_color(t.dim).child("›"))
+        .child(div().size(6).rounded(3).flex_none().bg(spaceColor(t, space)))
+        .child(div().flex_none().max_w(160).truncate().child(space.name))
+        .child(div().flex_none().text_color(t.dim).child("›"))
+        .child(div().min_w(0).max_w(280).truncate().text_color(t.foreground).child(tabName(tab).name))))
       .when(Boolean(space?.branch), el => el.child(click(div(), "status-branch", (cx) => this.copyBranch(space.branch, cx))
         .flex().items_center().child(label("branch", this.copied ? "Copied" : space.branch))))
       .when(Boolean(this.diff && (this.diff.plus || this.diff.minus || this.diff.fresh)), el => el.child(click(h_flex().gap(5).items_center(), "status-diff", () => togglePanel("changes"))

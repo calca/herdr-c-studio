@@ -20,6 +20,18 @@ const MOD_TITLES = { "c-studio-launch": "New tab" };
 const ROOTS = new Map();
 const ROOT_TTL = 30000;
 
+const escape = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// The session an agent pane runs: the tab's given name, else the agent's title without
+// its own name ("Fix login - GitHub Copilot"); null when it would only repeat the program.
+// Keep in step with tabName() in kit.js.
+function sessionTitle(p, tab) {
+  if (!p.program?.agent) return null;
+  if (tab?.named) return tab.name;
+  const title = p.title?.replace(new RegExp(`\\s+[-–—|]\\s+(GitHub\\s+)?(${escape(p.program.name ?? "")}|Copilot)(\\s+CLI)?$`, "i"), "").trim();
+  return title && title !== p.program.name ? title : null;
+}
+
 // Inside a repo: "repo/sub/dir"; elsewhere: the path with ~ for home.
 function folder(cwd, machine) {
   if (!cwd) return "";
@@ -79,6 +91,7 @@ export default class Pane extends View {
     const machine = spaces().find((s) => s.tabs.some((c) => c.id === p.tab))?.machine ?? null;
     this.root(p.cwd, machine, cx);
     const name = p.name || (p.mod && MOD_TITLES[p.mod]) || ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
+    const session = p.name ? null : sessionTitle(p, spaces().flatMap((s) => s.tabs).find((c) => c.id === p.tab));
     const pic = icon(p.program, 16, t.dim);
     const st = p.status;
     const pane = p.pane;
@@ -95,7 +108,9 @@ export default class Pane extends View {
       .on_click(() => run("pane.focus", { pane }))
       .child(h_flex().flex_1().min_w(0).gap(8).items_center()
         .when(Boolean(pic), (el) => el.child(pic))
-        .child(div().flex_none().truncate().max_w(260).font_medium().text_color(t.foreground).child(name))
+        .child(div().flex_none().truncate().max_w(160).font_medium().text_color(session ? t.muted : t.foreground).child(name))
+        .when(Boolean(session), (el) => el.child(div().flex_none().text_color(t.dim).child("·"))
+          .child(div().min_w(0).max_w(360).truncate().font_semibold().text_color(t.foreground).child(session)))
         .child(div().flex_shrink_1().min_w(0).truncate().text_color(t.dim).child(folder(p.cwd, machine)))
         .when(Boolean(p.branch), el => el.child(h_flex().flex_none().gap(4).items_center().text_color(t.dim)
           .child(svg("mods/workspace-chrome/git-branch.svg").size(12)).child(div().max_w(180).truncate().child(p.branch)))))

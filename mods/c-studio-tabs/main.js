@@ -14,13 +14,13 @@ const RECENT = "c-studio.recent";
 const SWITCH = "c-studio-switch";
 const PANELS = [["files", "F", "Files  ⇧⌘E"], ["changes", "C", "Changes  ⇧⌘G"], ["tasks", "T", "Tasks  ⇧⌘T"]];
 
-// The selected look: 65% glass mixed with a little of the space color.
+// The selected look: 65% glass mixed with the space color, enough to find it at a glance.
 function selectedBg(t) {
   const space = spaces().find(p => p.active);
   const g = glass(t, 0.65);
   if (!space) return g;
   const c = spaceColor(t, space);
-  const mix = (i) => Math.round(parseInt(g.slice(i, i + 2), 16) * 0.82 + parseInt(c.slice(i, i + 2), 16) * 0.18).toString(16).padStart(2, "0");
+  const mix = (i) => Math.round(parseInt(g.slice(i, i + 2), 16) * 0.7 + parseInt(c.slice(i, i + 2), 16) * 0.3).toString(16).padStart(2, "0");
   return "#" + mix(1) + mix(3) + mix(5) + g.slice(7, 9);
 }
 
@@ -213,6 +213,7 @@ export default class Tabs extends View {
           cx.notify();
         })
         .relative().text_color(c.active ? t.foreground : t.muted)
+        .border_1().border_color(c.active ? spaceColor(t, space).slice(0, 7) + "73" : "#00000000")
         .bg(glass(t, 0.6)).hover(s => s.bg(glass(t, 0.65)))
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = i; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
         .on_mouse_up("left", () => {
@@ -226,7 +227,7 @@ export default class Tabs extends View {
           .child(c.status === "working"
             ? svg("mods/workspace-chrome/spinner.svg").size(14).text_color(t.working).spin(1200)
             : div().size(6).rounded(3).bg(t[c.status]))))
-        .when(Boolean(program?.icon), el => el.child(programIcon(program, 16, c.active && pin ? t.foreground : t.muted)))
+        .when(Boolean(program?.icon), el => el.child(programIcon(program, 16, c.active ? spaceColor(t, space) : t.muted)))
         .when(pin && !program?.icon, el => el.child(svg("mods/workspace-chrome/pin.svg").size(14)))
         .when(!pin && (!compact || c.active), el => el.child(div().max_w(170).truncate().child(name)))
         // Zoomed: one pane shown, the rest hidden behind it. Click the badge to show them all.
