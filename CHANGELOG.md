@@ -10,6 +10,7 @@ All notable changes to C-Studio. Versions follow [Semantic Versioning](https://s
 - Answer agents from Mission Control: a waiting agent's question and options show on its card; click an option or press 1–9 to send it
 - Mission Control moves smoothly: the selection fades, the answer block opens and closes, and cards fade in when they change group
 - "Copy last answer" in the palette (⌘K) copies the focused agent's last reply (Copilot CLI and Claude Code) without the tool output
+- In the spaces dock a pinned tab's pin lines up on the right when there's no time beside it
 - Settings › Look › Dock badge (off by default) shows on the Dock icon how many agents need you; Status bar has a description
 - Needs Herdr 0.1.19. Files and Changes are now Herdr's own panels in their bare style (the C-Studio adapters are gone; install removes the old copies)
 - **Chat** in Tasks pastes the prompt into the agent beside as a draft: you read it and press Enter

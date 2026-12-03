@@ -241,7 +241,7 @@ export default class StudioDock extends View {
             .when(isPinned(c.id) && !(over && !this.drag), (el) => el.child(svg("mods/workspace-chrome/pin.svg").size(12).flex_none().text_color(t.dim)))
             .when(over && !this.drag, (el) => el.child(this.iconButton(t, `dock-tab-close-${c.id}`, "×", () => closeTab(c.id))))
             // Status on the right, with its time: the left keeps a clean column of icons.
-            .when(Boolean(st) && !(over && !this.drag), (el) => el.child(h_flex().flex_none().gap(5).items_center()
+            .when(Boolean(st) && !(over && !this.drag) && (st !== STATUS.idle || Boolean(ago(since))), (el) => el.child(h_flex().flex_none().gap(5).items_center()
               .child(this.dot(t, c.status, 6))
               .child(div().text_size(11.5).text_color(t[st.key] ?? t.dim).child(c.status === "blocked" ? st.label : ago(since)))));
           // An empty slot opens where the dragged tab will land; the hover area includes it,
