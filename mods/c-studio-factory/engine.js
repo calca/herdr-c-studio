@@ -6,14 +6,14 @@ export function agentMap(list) {
   return map;
 }
 
+export const tabName = (task, role) => `${task.ref} · ${role}`;
+
 export function escalationComment(reason, s) {
   const where = `Its work is on branch ${s.branch} in ${s.worktree}.`;
   if (reason === "stopped") return `The factory's agent stopped without finishing. ${where}`;
   if (reason === "idle") return `The factory's agent went quiet for 2 minutes without moving the task. ${where}`;
-  return `The factory's agent has been waiting for an answer for 10 minutes: look at tab ${s.ref} · worker.`;
+  return `The factory's agent has been waiting for an answer for 10 minutes: look at tab ${tabName(s, s.role === "reviewer" ? "review" : (s.role ?? "worker"))}.`;
 }
-
-export const tabName = (task, role) => `${task.ref} · ${role}`;
 
 export function buildSession(task, wt, reply, now, role = "worker") {
   const s = { ref: task.ref, id: task.id, role, terminal: reply.terminal ?? null, tab: reply.tab ?? null, worktree: wt.path, branch: wt.branch, started: now };
@@ -75,3 +75,34 @@ export const restorable = (sessions, tasks) => {
 
 export const sameSession = (a, b) => a.ref === b.ref && a.role === b.role;
 export const withoutSession = (sessions, s) => sessions.filter((x) => !sameSession(x, s));
+
+// Review rounds and stuck reports per task ref. `prevTasks` is a Map ref -> task (or null).
+export function nextCounts(counts, prevTasks, tasks, actions) {
+  const out = Object.fromEntries(Object.entries(counts ?? {}).map(([k, v]) => [k, { rounds: v.rounds ?? 0, stuck: v.stuck ?? 0 }]));
+  const bump = (ref, key) => { out[ref] ??= { rounds: 0, stuck: 0 }; out[ref][key]++; };
+  for (const t of tasks ?? []) {
+    const before = prevTasks?.get(t.ref);
+    if (before?.status === "review" && before.tags.includes("reviewing") && t.status === "todo") bump(t.ref, "rounds");
+  }
+  for (const a of actions ?? []) {
+    if (a.kind === "ask" || a.kind === "escalate") bump(a.session.ref, "stuck");
+    else if (a.kind === "escalate-task" && a.reason === "rounds") { out[a.task.ref] ??= { rounds: 0, stuck: 0 }; out[a.task.ref].rounds = 0; }
+  }
+  return out;
+}
+
+// One message per idle (or done) lead: its queued lines, joined. Others keep their queue.
+export function deliver(inbox, leads, agents) {
+  const rest = { ...(inbox ?? {}) };
+  const send = [];
+  for (const l of leads ?? []) {
+    const lines = rest[l.goal];
+    const status = agents?.[l.terminal]?.status;
+    if (!lines?.length || (status !== "idle" && status !== "done")) continue;
+    send.push({ terminal: l.terminal, text: `Factory update:\n${lines.join("\n")}` });
+    delete rest[l.goal];
+  }
+  return { send, inbox: rest };
+}
+
+export const withoutRequests = (list, ids) => (list ?? []).filter((r) => !ids.includes(r.id));

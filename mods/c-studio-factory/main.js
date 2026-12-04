@@ -7,13 +7,18 @@ import { canLead } from "./lease.js";
 import { resolveUrl, createKanzo } from "./kanzo.js";
 import { emptyStore, configFor, withConfig, readiness, programsFrom, detectPrograms } from "./config.js";
 import { plan } from "./plan.js";
-import { ensureWorktree, workerPrompt, argvFor, trustClaude } from "./launch.js";
-import { agentMap, escalationComment, tabName, buildSession, parseDo, findTab, buildStatus, worktreeRoot, withoutSession, graceSessions, restorable } from "./engine.js";
+import { ensureWorktree, defaultBranch, workerPrompt, reviewerPrompt, leadPrompt, leadBranchFor, leadWorktreePath, argvFor, trustClaude } from "./launch.js";
+import { wakeups, goalOf } from "./goals.js";
+import { agentMap, escalationComment, tabName, buildSession, parseDo, findTab, buildStatus, worktreeRoot, withoutSession, graceSessions, restorable, nextCounts, deliver, withoutRequests } from "./engine.js";
 
 const LEASE = "c-studio-factory.lease";
 const STORE = "c-studio-factory";
 const SESSIONS = "c-studio-factory.sessions";
 const STATUS = "c-studio-factory.status";
+const COUNTS = "c-studio-factory.counts";
+const INBOX = "c-studio-factory.inbox";
+const REQUESTS = "c-studio-factory.requests";
+const RESULTS = "c-studio-factory.results";
 const WATCHING = "c-studio-mc.watching";
 const WATCH_MS = 12000;
 
@@ -23,6 +28,7 @@ const mine = (s) => !s.machine;
 const readStore = () => shared(STORE) ?? emptyStore();
 const writeStore = (patch) => setShared(STORE, { ...readStore(), ...patch });
 
+const withTags = (task, add) => [...new Set([...(task?.tags ?? []), ...add])];
 const stopPending = (store) => Boolean(store.stopNow) && store.stopNow !== store.stopDone;
 
 export default class StudioFactory extends View {
@@ -31,6 +37,7 @@ export default class StudioFactory extends View {
     this.leading = false;
     if (props()?.overlay) return this.initDialog(cx);
     this.leaderSince = null;
+    this.prev = null; // the last board seen by this leader (ref -> task); null until seeded
     cx.spawn(async (c) => {
       for (;;) {
         this.lead(Date.now());
@@ -76,6 +83,7 @@ export default class StudioFactory extends View {
     if (!wanted) {
       this.leading = false;
       this.leaderSince = null;
+      this.prev = null;
       const cur = shared(STATUS);
       const off = buildStatus({ on: false, sessions: [], cap: configFor(store, store.space).cap, tasks: null, error: null });
       if (cur && JSON.stringify(cur) !== JSON.stringify(off)) setShared(STATUS, off);
@@ -85,9 +93,10 @@ export default class StudioFactory extends View {
     this.leading = canLead(shared(LEASE), this.me, now);
     if (this.leading) {
       setShared(LEASE, { owner: this.me, at: now });
-      if (!was) this.leaderSince = now;
+      if (!was) { this.leaderSince = now; this.prev = null; }
     } else {
       this.leaderSince = null;
+      this.prev = null;
     }
   }
 
@@ -108,7 +117,7 @@ export default class StudioFactory extends View {
       for (const s of sessions) {
         const err = await this.closeTab(s, false);
         if (err) { error = err; continue; }
-        if (doing.has(s.ref)) {
+        if (s.role !== "lead" && doing.has(s.ref)) {
           try { await kanzo.patch(s.id, { status: "todo" }); } catch (e) { error = `${s.ref}: ${String(e?.message ?? e)}`; continue; }
         }
         this.dropSession(s);
@@ -167,33 +176,112 @@ export default class StudioFactory extends View {
     try { out.tasks = await kanzo.board(c.project); } catch { out.error = "Kanzo not reachable"; return out; }
 
     const sessions = graceSessions(shared(SESSIONS) ?? [], this.leaderSince);
-    // Task 4 wires round/stuck counts from shared state and executes the new action kinds
-    // (reviewer/lead starts, tag, ask, route, escalate-goal, escalate-task, too-many).
-    const actions = plan({ on, cap: c.cap, tasks: out.tasks, sessions, agents: agentMap(agents()), skip: this.skip, now: Date.now(), counts: {} });
+    const counts = shared(COUNTS) ?? {};
+    const actions = plan({ on, cap: c.cap, tasks: out.tasks, sessions, agents: agentMap(agents()), skip: this.skip, now: Date.now(), counts });
+    const byRef = new Map(out.tasks.map((x) => [x.ref, x]));
+    const done = [];
+    const failed = new Set();
     for (const a of actions) {
       if (!this.leading) break;
       try {
-        if (a.kind === "start" && a.role === "worker" && !a.resume) {
-          // Reviewer and lead starts (and tag/ask/route/escalate-goal/escalate-task/too-many)
-          // are executed starting Task 4; only plain worker starts run today.
+        if (a.kind === "start") {
           if (!readStore().on) continue;
-          const err = await this.startWorker(a.task, store.space, c, kanzo);
-          if (err) { this.skip.add(a.task.ref); out.error = `${a.task.ref}: ${err}`; }
+          const err = await this.startSession(a.task, a.role, !!a.resume, store.space, c, kanzo);
+          if (err) { this.skip.add(a.task.ref); failed.add(a.task.ref); out.error = `${a.task.ref}: ${err}`; }
+        } else if (a.kind === "tag") {
+          if (failed.has(a.task.ref)) continue;
+          await kanzo.update(a.task.ref, { tags: withTags(a.task, a.add) });
         } else if (a.kind === "close") {
           const err = await this.closeTab(a.session);
           if (err) out.error = err;
+          else if (a.session.role === "lead" && byRef.get(a.session.ref)?.tags.includes("finished")) this.clearInbox(a.session.goal);
         } else if (a.kind === "escalate") {
           // One MCP call sets status, flag and comment; the session is kept if it fails.
           await kanzo.escalate(a.session.ref, escalationComment(a.reason, a.session));
           this.dropSession(a.session);
+        } else if (a.kind === "ask") {
+          const task = byRef.get(a.session.ref);
+          await kanzo.update(a.session.ref, { status: "review", tags: withTags(task, ["ask", "factory"]), comment: escalationComment(a.reason, a.session) });
+        } else if (a.kind === "route") {
+          await kanzo.update(a.task.ref, { escalated: true, tags: withTags(a.task, ["factory"]) });
+        } else if (a.kind === "escalate-goal") {
+          const task = byRef.get(a.session.ref);
+          await kanzo.update(a.session.ref, { status: "review", escalated: true, tags: withTags(task, ["factory"]), comment: escalationComment("blocked", a.session) });
+        } else if (a.kind === "too-many") {
+          await kanzo.update(a.goal.ref, { status: "review", escalated: true, tags: withTags(a.goal, ["factory"]), comment: "This goal has more than 15 tasks. The factory stopped its lead: please look at the plan." });
+        } else if (a.kind === "escalate-task") {
+          await kanzo.update(a.task.ref, { status: "review", escalated: true, tags: withTags(a.task, ["factory"]), comment: "This task came back from review 3 times. The factory stopped retrying it: please look." });
         } else if (a.kind === "forget") {
           this.dropSession(a.session);
         }
+        done.push(a);
       } catch (e) {
-        out.error = `${a.task?.ref ?? a.session?.ref}: ${String(e?.message ?? e)}`;
+        out.error = `${a.task?.ref ?? a.session?.ref ?? a.goal?.ref}: ${String(e?.message ?? e)}`;
       }
     }
+    if (!this.leading) return out;
+    setShared(COUNTS, nextCounts(counts, this.prev, out.tasks, done));
+    await this.wake(kanzo, out.tasks);
+    this.prev = byRef;
+    await this.handleRequests(kanzo, c);
     return out;
+  }
+
+  clearInbox(goal) {
+    const inbox = { ...(shared(INBOX) ?? {}) };
+    if (goal in inbox) { delete inbox[goal]; setShared(INBOX, inbox); }
+  }
+
+  // Queue wake-ups for the leads from what changed since the last pass, then send them to idle
+  // leads. The first pass of a new leader only seeds `prev`, so nothing is replayed.
+  async wake(kanzo, tasks) {
+    const sessions = shared(SESSIONS) ?? [];
+    const leads = sessions.filter((s) => s.role === "lead");
+    if (this.prev) {
+      const fresh = tasks.filter((t) => t.status === "review" && t.tags.includes("ask") && goalOf(t) !== null
+        && !(this.prev.get(t.ref)?.status === "review" && this.prev.get(t.ref).tags.includes("ask")));
+      for (const t of fresh) {
+        try { t.comment = await kanzo.lastComment(t.ref); } catch { /* the title stands in */ }
+      }
+      const events = wakeups(this.prev, tasks, leads);
+      if (events.length) {
+        const inbox = { ...(shared(INBOX) ?? {}) };
+        for (const e of events) inbox[e.goal] = [...(inbox[e.goal] ?? []), e.text];
+        setShared(INBOX, inbox);
+      }
+    }
+    const inbox = shared(INBOX) ?? {};
+    const { send } = deliver(inbox, leads, agentMap(agents()));
+    for (const m of send) {
+      const goal = leads.find((l) => l.terminal === m.terminal).goal;
+      const r = await exec("hc", ["send", m.terminal, m.text]).catch(() => ({ code: 1 }));
+      if (r.code !== 0) continue;
+      // Re-read: lines queued while sending stay.
+      const now = { ...(shared(INBOX) ?? {}) };
+      const rest = (now[goal] ?? []).slice((inbox[goal] ?? []).length);
+      if (rest.length) now[goal] = rest; else delete now[goal];
+      setShared(INBOX, now);
+    }
+  }
+
+  // Goal requests written by other mods; merge/sendback stay in the list for their own handler.
+  async handleRequests(kanzo, c) {
+    const goals = (shared(REQUESTS) ?? []).filter((r) => r.kind === "goal");
+    if (!goals.length) return;
+    const results = { ...(shared(RESULTS) ?? {}) };
+    for (const r of goals) {
+      if (!this.leading) return;
+      if (results[r.id]) continue;
+      try {
+        if (!c.project) throw new Error("No project chosen for the factory");
+        await kanzo.create({ project: c.project, title: r.title, description: r.description, tags: ["goal"], human: true });
+        results[r.id] = { ok: true };
+      } catch (e) {
+        results[r.id] = { ok: false, error: String(e?.message ?? e) };
+      }
+      setShared(RESULTS, { ...(shared(RESULTS) ?? {}), [r.id]: results[r.id] });
+    }
+    setShared(REQUESTS, withoutRequests(shared(REQUESTS), goals.map((r) => r.id)));
   }
 
   dropSession(s) {
@@ -209,25 +297,31 @@ export default class StudioFactory extends View {
     return null;
   }
 
-  // Returns an error text, or null once the worker's tab is open and recorded.
-  async startWorker(task, spaceId, c, kanzo) {
+  // Returns an error text, or null once the session's tab is open and recorded.
+  async startSession(task, role, resume, spaceId, c, kanzo) {
     const space = spaces().find((x) => x.id === spaceId);
-    let wt;
+    let wt, prompt;
     try {
       const raw = await readTextFile(`${appHome()}/settings.json`);
-      wt = await ensureWorktree({ repo: space.folder, root: worktreeRoot(raw, home()), task, exec });
+      const root = worktreeRoot(raw, home());
+      const lead = role === "lead";
+      wt = await ensureWorktree({ repo: space.folder, root, task, exec, ...(lead ? { branch: leadBranchFor(task), path: leadWorktreePath(root, space.folder, task) } : {}) });
       if (c.program === "claude") await this.trustFolder(wt.path);
+      if (role === "reviewer") prompt = reviewerPrompt(task, wt, await defaultBranch(space.folder, exec));
+      else prompt = lead ? leadPrompt(task, wt, { resume }) : workerPrompt(task, wt);
     } catch (e) {
       return String(e?.message ?? e);
     }
     if (!this.leading) return "lost leadership";
     if (!readStore().on) return null;
-    await kanzo.patch(task.id, { status: "doing" });
-    const putBack = () => kanzo.patch(task.id, { status: "todo" }).catch(() => {});
+    // Workers and new leads move their task to doing; a reviewer's task is already in review.
+    const moves = role === "worker" || (role === "lead" && !resume);
+    if (moves) await kanzo.patch(task.id, { status: "doing" });
+    const putBack = () => (moves ? kanzo.patch(task.id, { status: "todo" }).catch(() => {}) : Promise.resolve());
     // Stop now writes on:false first, so a start that began earlier backs out here.
     if (!readStore().on) { await putBack(); return null; }
-    const argv = argvFor(c.program, "worker", c.models.worker, workerPrompt(task, wt));
-    const r = await doCmd("tab.new", { space: spaceId, folder: wt.path, name: tabName(task, "worker"), argv, focus: false });
+    const argv = argvFor(c.program, role, c.models[role], prompt);
+    const r = await doCmd("tab.new", { space: spaceId, folder: wt.path, name: tabName(task, role === "reviewer" ? "review" : role), argv, focus: false });
     if (!r.ok) {
       await putBack();
       return r.error;
@@ -238,7 +332,7 @@ export default class StudioFactory extends View {
       await putBack();
       return null;
     }
-    setShared(SESSIONS, [...(shared(SESSIONS) ?? []), buildSession(task, wt, { ...r.data, tab }, Date.now())]);
+    setShared(SESSIONS, [...(shared(SESSIONS) ?? []), buildSession(task, wt, { ...r.data, tab }, Date.now(), role)]);
     return null;
   }
 
