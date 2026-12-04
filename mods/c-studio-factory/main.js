@@ -318,6 +318,7 @@ export default class StudioFactory extends View {
     if (!check.ok) return { ok: false, error: check.why };
     const branch = this.branchOf(task);
     const merged = await mergeBranch({ repo, base, branch, exec });
+    if (merged.result === "error") return { ok: false, error: merged.error };
     if (merged.result === "conflict") {
       await kanzo.update(task.ref, { status: "todo", tags, comment: "merge conflict with main: rebase on main and resolve" });
       return { ok: true, note: "merge conflict: sent back to the worker" };
@@ -351,7 +352,7 @@ export default class StudioFactory extends View {
     const stats = {};
     let base = null;
     for (const t of tasks ?? []) {
-      if (!(t.status === "review" || t.tags.includes("merge"))) continue;
+      if (!(t.status === "review" && (t.tags.includes("merge") || t.escalated))) continue;
       try {
         const branch = this.branchOf(t);
         const head = await exec("git", ["rev-parse", branch], { cwd: space.folder });
@@ -366,6 +367,8 @@ export default class StudioFactory extends View {
       } catch { /* the card shows no stat */ }
     }
     this.stats = stats;
+    const live = new Set(Object.keys(stats).map((ref) => this.branchOf(tasks.find((t) => t.ref === ref))));
+    for (const k of [...this.statCache.keys()]) if (!live.has(k)) this.statCache.delete(k);
   }
 
   dropSession(s) {

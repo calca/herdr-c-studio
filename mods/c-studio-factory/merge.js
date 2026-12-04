@@ -16,8 +16,14 @@ export async function mergeBranch({ repo, base, branch, exec }) {
   if ((await git(exec, repo, ["merge-base", "--is-ancestor", branch, base])).code === 0) return { result: "already" };
   const m = await git(exec, repo, ["merge", "--no-ff", "--no-edit", branch]);
   if (m.code === 0) return { result: "merged" };
-  await git(exec, repo, ["merge", "--abort"]);
-  return { result: "conflict", error: String(m.stderr || m.stdout || "merge failed").trim() };
+  const text = String(m.stderr || m.stdout || "merge failed").trim();
+  const stopped = (await git(exec, repo, ["rev-parse", "-q", "--verify", "MERGE_HEAD"])).code === 0 || /CONFLICT/.test(`${m.stdout}${m.stderr}`);
+  if (!stopped) return { result: "error", error: text.split("\n")[0] };
+  const abort = await git(exec, repo, ["merge", "--abort"]);
+  const left = (await git(exec, repo, ["rev-parse", "-q", "--verify", "MERGE_HEAD"])).code === 0;
+  const dirty = (await git(exec, repo, ["status", "--porcelain"])).stdout;
+  if (abort.code !== 0 || left || String(dirty ?? "").trim()) return { result: "error", error: `main checkout left mid-merge: ${repo}` };
+  return { result: "conflict", error: text };
 }
 
 export async function cleanupBranch({ repo, path, branch, exec }) {
