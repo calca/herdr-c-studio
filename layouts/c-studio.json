@@ -148,6 +148,16 @@
       "size": {
         "px": 36
       }
+    },
+    {
+      "id": "factory",
+      "type": "block",
+      "size": {
+        "px": 0
+      },
+      "content": {
+        "mod": "c-studio-factory"
+      }
     }
   ],
   "background": "canvas",

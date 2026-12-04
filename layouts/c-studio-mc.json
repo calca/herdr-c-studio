@@ -27,6 +27,16 @@
         "mod": "c-studio-mc"
       },
       "window_drag": true
+    },
+    {
+      "id": "factory",
+      "type": "block",
+      "size": {
+        "px": 0
+      },
+      "content": {
+        "mod": "c-studio-factory"
+      }
     }
   ]
 }
