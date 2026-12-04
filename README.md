@@ -65,7 +65,7 @@ Spaces, terminals, Files/Changes/Tasks and the central Mission Control panel sha
 herdr-app do layout.switch '{"name":"c-studio"}'
 ```
 
-To install a specific version, check out its tag first (`git checkout v0.2.0`); see [CHANGELOG.md](CHANGELOG.md) for what changed.
+To install a specific version, check out its tag first (`git checkout v0.2.1`); see [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 ## Uninstall
 

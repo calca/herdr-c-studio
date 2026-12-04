@@ -4,6 +4,8 @@ All notable changes to C-Studio. Versions follow [Semantic Versioning](https://s
 
 ## [Unreleased]
 
+## [0.2.1] – 2026-12-04
+
 ### Fixed
 
 - Mission Control reads Claude's questions (AskUserQuestion), whose last option sits below a rule, so you can answer them from the card.
