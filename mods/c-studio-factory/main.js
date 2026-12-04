@@ -5,22 +5,27 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { shared, setShared, props, spaces, theme, closeOverlay, openOverlay, exec, readTextFile, home, nextCommand } from "herdr";
 import { canLead } from "./lease.js";
 import { resolveUrl, createKanzo } from "./kanzo.js";
-import { emptyStore, configFor, withConfig, readiness, programsFrom } from "./config.js";
+import { emptyStore, configFor, withConfig, readiness, programsFrom, splitClosed } from "./config.js";
 
 const LEASE = "c-studio-factory.lease";
 const STORE = "c-studio-factory";
 const SESSIONS = "c-studio-factory.sessions";
+const STATUS = "c-studio-factory.status";
 
 const mine = (s) => !s.machine;
 const readStore = () => shared(STORE) ?? emptyStore();
 const writeStore = (patch) => setShared(STORE, { ...readStore(), ...patch });
 
 async function stopNow() {
-  for (const s of shared(SESSIONS) ?? []) {
-    if (s.tab) await exec("herdr-app", ["do", "tab.close", JSON.stringify({ id: s.tab, confirmed: true })]).catch(() => null);
-  }
+  const sessions = shared(SESSIONS) ?? [];
+  const closed = await Promise.all(sessions.map(async (s) => {
+    if (!s.tab) return true;
+    try { await exec("herdr-app", ["do", "tab.close", JSON.stringify({ id: s.tab, confirmed: true })]); return true; } catch { return false; }
+  }));
+  const { kept, error } = splitClosed(sessions, closed);
   writeStore({ on: false });
-  setShared(SESSIONS, []);
+  setShared(SESSIONS, kept);
+  setShared(STATUS, { error });
 }
 
 export default class StudioFactory extends View {
@@ -37,7 +42,7 @@ export default class StudioFactory extends View {
       }
     });
     cx.spawn(async () => {
-      for (;;) if ((await nextCommand()) === "stop-now" && this.leading) await stopNow();
+      for (;;) if ((await nextCommand()) === "stop-now") await stopNow();
     });
   }
 
@@ -150,6 +155,7 @@ export default class StudioFactory extends View {
         .child(v_flex().gap(5)
           .child(div().text_size(11.5).font_medium().text_color(t.muted).child("Models"))
           .children(Object.entries(this.models).map(([key, m]) => Input.new(m.input).w_full().text_size(12.5)))))
+      .when(!!shared(STATUS)?.error, (el) => el.child(div().text_size(12).text_color(t.accent).child(shared(STATUS).error)))
       .when(!ready.ok, (el) => el.child(div().text_size(12).text_color(t.dim).child(ready.why)))
       .child(h_flex().gap(8).items_center().justify_end()
         .child(button("stop-now", "Stop now…", false, () => this.askStopNow(), !store.on && !sessions.length))

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULTS, configFor, withConfig, readiness, programsFrom } from "../config.js";
+import { DEFAULTS, configFor, withConfig, readiness, programsFrom, splitClosed } from "../config.js";
 
 const empty = { on: false, space: null, spaces: {} };
 
@@ -46,4 +46,10 @@ test("only installed copilot and claude are offered", () => {
     { key: "codex", name: "Codex", run: "codex", installed: true },
   ];
   assert.deepEqual(programsFrom(known), [{ key: "copilot", name: "Copilot", run: "copilot" }]);
+});
+
+test("splitClosed keeps sessions whose tab failed to close and reports them", () => {
+  const sessions = [{ tab: "a" }, { tab: "b" }, {}];
+  assert.deepEqual(splitClosed(sessions, [true, false, true]), { kept: [{ tab: "b" }], error: "Couldn't close 1 tab(s)" });
+  assert.deepEqual(splitClosed(sessions, [true, true, true]), { kept: [], error: null });
 });

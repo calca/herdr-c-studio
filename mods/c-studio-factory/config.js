@@ -30,3 +30,8 @@ export function programsFrom(known) {
   return (known ?? []).filter((p) => p.installed && (p.key === "copilot" || p.key === "claude"))
     .map(({ key, name, run }) => ({ key, name, run }));
 }
+
+export function splitClosed(sessions, closed) {
+  const kept = sessions.filter((_, i) => !closed[i]);
+  return { kept, error: kept.length ? `Couldn't close ${kept.length} tab(s)` : null };
+}
