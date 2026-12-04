@@ -167,11 +167,15 @@ export default class StudioFactory extends View {
     try { out.tasks = await kanzo.board(c.project); } catch { out.error = "Kanzo not reachable"; return out; }
 
     const sessions = graceSessions(shared(SESSIONS) ?? [], this.leaderSince);
-    const actions = plan({ on, cap: c.cap, tasks: out.tasks, sessions, agents: agentMap(agents()), skip: this.skip, now: Date.now() });
+    // Task 4 wires round/stuck counts from shared state and executes the new action kinds
+    // (reviewer/lead starts, tag, ask, route, escalate-goal, escalate-task, too-many).
+    const actions = plan({ on, cap: c.cap, tasks: out.tasks, sessions, agents: agentMap(agents()), skip: this.skip, now: Date.now(), counts: {} });
     for (const a of actions) {
       if (!this.leading) break;
       try {
-        if (a.kind === "start") {
+        if (a.kind === "start" && a.role === "worker" && !a.resume) {
+          // Reviewer and lead starts (and tag/ask/route/escalate-goal/escalate-task/too-many)
+          // are executed starting Task 4; only plain worker starts run today.
           if (!readStore().on) continue;
           const err = await this.startWorker(a.task, store.space, c, kanzo);
           if (err) { this.skip.add(a.task.ref); out.error = `${a.task.ref}: ${err}`; }
