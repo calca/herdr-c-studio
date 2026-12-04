@@ -191,7 +191,7 @@ export default class StudioFactory extends View {
       if (!this.leading) break;
       try {
         if (a.kind === "start") {
-          if (!readStore().on) continue;
+          if (!readStore().on) { failed.add(a.task.ref); continue; }
           const err = await this.startSession(a.task, a.role, !!a.resume, store.space, c, kanzo);
           if (err) { this.skip.add(a.task.ref); out.error = `${a.task.ref}: ${err}`; }
           // `reviewing` is added only for a session that was really recorded.
