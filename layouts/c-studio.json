@@ -316,6 +316,19 @@
       },
       "description": "The bar at the bottom: where you are, agents at work, search."
     },
+    "tasks": {
+      "kind": "switch",
+      "label": "Tasks",
+      "description": "The Tasks panel beside Files and Changes (T or ⇧⌘T): a task board for your agents.",
+      "default": true,
+      "set": {
+        "off": {
+          "tasks": {
+            "hidden": true
+          }
+        }
+      }
+    },
     "dock_badge": {
       "kind": "switch",
       "label": "Dock badge",

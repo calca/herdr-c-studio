@@ -3,7 +3,7 @@
 // their settings and the chosen one is shared("tasks.provider").
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar } from "gpui-base";
-import { theme, exec, readTextFile, home, appHome, shared, setShared, focused, spaces } from "herdr";
+import { theme, exec, readTextFile, home, appHome, shared, setShared, focused, spaces, layoutOptions } from "herdr";
 import { PROVIDERS, pickProvider } from "./providers/index.js";
 import { sendToChat, newSession, chatTarget } from "./agent.js";
 
@@ -47,6 +47,7 @@ export default class Tasks extends View {
       while (!this.closed) await cx.sleep(60000);
     });
     cx.timer.every(500, (cx) => {
+      if (layoutOptions().tasks === false) return;
       this.followTab(cx);
       if (this.dirty && this.state === "ok") { this.dirty = false; this.load(cx); }
       else if (this.state === "down" && Date.now() >= this.retryAt) this.load(cx);

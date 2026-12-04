@@ -4,6 +4,8 @@ All notable changes to C-Studio. Versions follow [Semantic Versioning](https://s
 
 ## [Unreleased]
 
+## [0.2.0] – 2026-12-04
+
 - `mods/c-studio-tasks` – Tasks panel beside Files / Changes (**T** in the tab bar, ⇧⌘T): a task board ([Kanzo](https://github.com/emanuele-em/kanzo) first) to hand tasks to agents and answer them. Pick a project (remembered per tab), filter All / Human / Agents and a status; open a task to read it and its comments, reply (⌘↵ sends), move it to another status, switch it between Human and Agents, send it to the agent beside (**Chat**) or start a **New session** with the same agent. ↗ opens the full board; Settings picks the provider. Providers are adapters (`providers/<name>.js`), so other boards, local or remote, can be added
 - Easier to see where you are: the pane header shows the agent's session title beside the program; the active tab has a stronger space-color tint, a thin border and a colored icon; the status bar starts with machine › space › session (Mac or the remote machine; click it to show or hide the spaces dock, like ⌘B)
 - Light theme, "parchment": warm Claude-style cream panels with near-black text and a terracotta cursor, on a see-through frame that lets the desktop show more; darker secondary text and terminal greys
@@ -11,6 +13,7 @@ All notable changes to C-Studio. Versions follow [Semantic Versioning](https://s
 - Mission Control moves smoothly: the selection fades, the answer block opens and closes, and cards fade in when they change group
 - "Copy last answer" in the palette (⌘K) copies the focused agent's last reply (Copilot CLI and Claude Code) without the tool output
 - In the spaces dock a pinned tab's pin lines up on the right when there's no time beside it
+- Settings › Look › Tasks (on by default) switches the Tasks panel off: no T button, ⇧⌘T does nothing and the board isn't polled
 - Settings › Look › Dock badge (off by default) shows on the Dock icon how many agents need you; Status bar has a description
 - Needs Herdr 0.1.19. Files and Changes are now Herdr's own panels in their bare style (the C-Studio adapters are gone; install removes the old copies)
 - **Chat** in Tasks pastes the prompt into the agent beside as a draft: you read it and press Enter

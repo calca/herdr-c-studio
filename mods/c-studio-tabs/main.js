@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, run, openOverlay, theme, window, shared, setShared, layout, focused, nextCommand, agents } from "herdr";
+import { spaces, panes, run, openOverlay, theme, window, shared, setShared, layout, focused, nextCommand, agents, layoutOptions, settings } from "herdr";
 import { glass, find, panelShown, showPanel, togglePanel, publishViewport, pinDock, tabName, newTerminal, spaceColor, closeTab, programIcon, isPinned, togglePin, keepPinnedFirst, reorderTab } from "./kit.js";
 
 const WIDE_AT = 1500;
@@ -13,6 +13,9 @@ const maxTabs = (w) => w >= 1200 ? MAX_TABS : w >= 1000 ? 3 : w >= 800 ? 2 : 1;
 const RECENT = "c-studio.recent";
 const SWITCH = "c-studio-switch";
 const PANELS = [["files", "F", "Files  ⇧⌘E"], ["changes", "C", "Changes  ⇧⌘G"], ["tasks", "T", "Tasks  ⇧⌘T"]];
+// Settings › Look › Tasks can switch the Tasks panel off.
+const tasksOn = () => (layoutOptions().tasks ?? settings().layouts?.["c-studio"]?.tasks ?? true) !== false;
+const panels = () => PANELS.filter(([id]) => id !== "tasks" || tasksOn());
 
 // The selected look: 65% glass mixed with the space color, enough to find it at a glance.
 function selectedBg(t) {
@@ -40,7 +43,7 @@ export default class Tabs extends View {
         const cmd = await nextCommand();
         if (cmd === "new") this.newTab();
         else if (cmd === "close") closeTab(focused()?.tab);
-        else if (cmd === "files" || cmd === "changes" || cmd === "tasks") togglePanel(cmd);
+        else if (cmd === "files" || cmd === "changes" || (cmd === "tasks" && tasksOn())) togglePanel(cmd);
         else if (cmd === "waiting") this.nextWaiting();
         else if (cmd === "pin") togglePin(focused()?.tab);
         else if (cmd === "switch" || cmd === "switch_back") this.switcher(cmd === "switch" ? 1 : -1);
@@ -121,7 +124,7 @@ export default class Tabs extends View {
   pills(t) {
     if (!find(layout(), "panel")) return [];
     const shownPanel = panelShown();
-    return PANELS.map(([id, label, tip]) => {
+    return panels().map(([id, label, tip]) => {
       const on = shownPanel === id;
       return round(t, `panel-${id}`, on).tooltip(tip).text_size(12.5).font_medium()
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -170,7 +173,8 @@ export default class Tabs extends View {
     publishViewport();
     const t = theme();
     const space = spaces().find(p => p.active);
-    this.syncPanel(space, PANELS.map(([id]) => id));
+    if (!tasksOn() && panelShown() === "tasks") showPanel(null);
+    this.syncPanel(space, panels().map(([id]) => id));
     this.trackRecent();
     keepPinnedFirst();
     const w = window();
