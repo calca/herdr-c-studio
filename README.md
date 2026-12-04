@@ -53,7 +53,7 @@ Spaces, terminals, Files/Changes/Tasks and the central Mission Control panel sha
 
 ## Factory
 
-The status bar's **Factory** item opens a dialog: pick the space, the Kanzo project, the program (`copilot` or `claude`, one per space), the cap (3 by default) and, optionally, a model. **Start factory** then gives every ready task (todo, not for a human, nothing it waits on) an agent, highest priority first, up to the cap. Each agent gets a git worktree on `factory/<project>-<id>` and a tab of its own, and moves its task to review when done. **Stop factory** starts nothing new and lets the running agents finish; **Stop now…** closes their tabs. Merging stays with you.
+**Factory…** in the ⌘K palette (and the status bar's **Factory** item, once set up) opens a dialog: pick the space, the Kanzo project, the program (`copilot` or `claude`, one per space), the cap (3 by default) and, optionally, a model. **Start factory** then gives every ready task (todo, not for a human, nothing it waits on) an agent, highest priority first, up to the cap. Each agent gets a git worktree on `factory/<project>-<id>` and a tab of its own, and moves its task to review when done. **Stop factory** starts nothing new and lets the running agents finish; **Stop now…** closes their tabs. Merging stays with you.
 
 What agents may do: run shell commands, write files, and use the Kanzo tools. What they may not (denied for both programs): `git push`, `git merge`, `git rebase`, `git checkout`, `git switch`, `git worktree`, `git branch -D` and `rm -rf`. Their prompt also says to work only in their worktree and never to touch main.
 
