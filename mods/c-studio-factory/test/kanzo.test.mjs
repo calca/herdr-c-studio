@@ -19,6 +19,16 @@ test("board keeps one project and normalizes missing fields", async () => {
   assert.equal(t[0].ref, "a#7");
 });
 
+test("toTask returns description, empty string when absent", async () => {
+  const k = make(async () => ok({ tasks: [
+    { id: 7, project: "a", description: "hello" },
+    { id: 8, project: "a" },
+  ] }));
+  const t = await k.board("a");
+  assert.equal(t[0].description, "hello");
+  assert.equal(t[1].description, "");
+});
+
 test("waiting_on becomes waiting", async () => {
   const k = make(async () => ok({ tasks: [{ id: 1, project: "a", waiting_on: [3, 4] }] }));
   assert.deepEqual((await k.board("a"))[0].waiting, [3, 4]);
@@ -121,4 +131,75 @@ test("escalate rejects on a JSON-RPC error", async () => {
 
 test("escalate rejects without a session id", async () => {
   await assert.rejects(make(mcpFetch({ sid: null }).fetch).escalate("p#1", "c"), /session/);
+});
+
+test("mcp sends initialize then tools/call and deletes the session", async () => {
+  const { seen, fetch } = mcpFetch();
+  const result = await make(fetch).mcp("get_task", { id: "p#29" });
+  assert.deepEqual(seen.map((s) => s.method), ["POST", "POST", "POST", "DELETE"]);
+  assert.equal(seen[0].body.method, "initialize");
+  assert.equal(seen[1].body.method, "notifications/initialized");
+  assert.equal(seen[2].body.params.name, "get_task");
+  assert.deepEqual(seen[2].body.params.arguments, { id: "p#29" });
+  assert.equal(seen[3].headers["mcp-session-id"], "S1");
+  assert.equal(result.content[0].text, "Updated. Comment added as factory.");
+});
+
+test("mcp DELETE gives up after 5 s", { timeout: 10_000 }, async () => {
+  const fetch = async (url, init) => {
+    if (init.method === "DELETE") return new Promise(() => {});
+    const hdr = { get: (n) => (n.toLowerCase() === "mcp-session-id" ? "S1" : null) };
+    const body = init.body ? JSON.parse(init.body) : null;
+    if (body?.method === "initialize") return { ok: true, status: 200, headers: hdr, text: async () => sse({ jsonrpc: "2.0", id: 1, result: {} }) };
+    if (body?.method === "tools/call") return { ok: true, status: 200, headers: hdr, text: async () => result("done") };
+    return { ok: true, status: 202, headers: hdr, text: async () => "" };
+  };
+  const started = Date.now();
+  await make(fetch).mcp("get_task", { id: "p#1" });
+  assert.ok(Date.now() - started >= 4900, "mcp() should wait out the 5 s DELETE timeout");
+});
+
+test("update joins tag arrays", async () => {
+  const { seen, fetch } = mcpFetch();
+  await make(fetch).update("p#1", { tags: ["a", "b"], status: "todo" });
+  assert.equal(seen[2].body.params.name, "update_task");
+  assert.deepEqual(seen[2].body.params.arguments, { id: "p#1", tags: "a,b", status: "todo" });
+});
+
+test("update leaves non-array tags alone", async () => {
+  const { seen, fetch } = mcpFetch();
+  await make(fetch).update("p#1", { status: "todo" });
+  assert.deepEqual(seen[2].body.params.arguments, { id: "p#1", status: "todo" });
+});
+
+test("create returns the new ref", async () => {
+  const call = sse({ jsonrpc: "2.0", id: 2, result: { content: [{ type: "text", text: "Created p#41" }] } });
+  const { seen, fetch } = mcpFetch({ call });
+  const r = await make(fetch).create({ project: "p", title: "New task" });
+  assert.deepEqual(r, { ref: "p#41" });
+  assert.equal(seen[2].body.params.name, "create_task");
+  assert.deepEqual(seen[2].body.params.arguments, { project: "p", title: "New task" });
+});
+
+test("lastComment returns the last comment", async () => {
+  const text = [
+    "p#8 Title {tag}",
+    "status: review, priority: P1, created 2026-12-02 16:28 UTC, updated 2026-12-02 16:51 UTC",
+    "",
+    "Some description.",
+    "",
+    "Comments (2):",
+    "- me, 2026-12-02 16:48 UTC: first comment",
+    "- claude-code, 2026-12-02 16:51 UTC: second comment\nspanning two lines",
+  ].join("\n");
+  const call = sse({ jsonrpc: "2.0", id: 2, result: { content: [{ type: "text", text }], isError: false } });
+  const { fetch } = mcpFetch({ call });
+  assert.equal(await make(fetch).lastComment("p#8"), "second comment\nspanning two lines");
+});
+
+test("lastComment returns null when there are no comments", async () => {
+  const text = "p#8 Title {tag}\nstatus: review\n\nSome description.\n\nComments (0):";
+  const call = sse({ jsonrpc: "2.0", id: 2, result: { content: [{ type: "text", text }], isError: false } });
+  const { fetch } = mcpFetch({ call });
+  assert.equal(await make(fetch).lastComment("p#8"), null);
 });
