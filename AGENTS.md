@@ -26,7 +26,7 @@ Guidance for coding agents working on C-Studio, a calm, macOS-style layout for
 ## Rules that are easy to break
 
 - **No imports across mods.** Herdr rejects paths and symlinks outside a mod's folder, so:
-  - `kit.js` is shared code copied **identically** into c-studio-close, dock, menu, palette,
+  - `kit.js` is shared code copied **identically** into c-studio-close, dock, factory, menu, palette,
     status, switch and tabs. Change all copies together; `sync.sh` refuses to run if they differ.
   - Mods without `kit.js` (e.g. c-studio-mc) keep small local copies of what they need
     (`glass()`, icon drawing, title cleanup) — keep them in step with `kit.js`.
@@ -36,6 +36,9 @@ Guidance for coding agents working on C-Studio, a calm, macOS-style layout for
     agent choice are plain JS for that reason; Herdr calls stay in `agent.js` and `main.js`).
   - Plain-JS parsers with tests also live in c-studio-mc (`prompt.js`, agent questions) and
     c-studio-palette (`answer.js`, last reply): `node --test test/` inside each mod.
+  - `c-studio-factory` is plain JS too (`plan.js`, `launch.js`, `config.js`, `engine.js`, `lease.js`,
+    `kanzo.js`; its `kit.js` is one of the identical copies): `cd mods/c-studio-factory && node --test test/`.
+    The agent allow/deny lists are in `launch.js`; change them there and in the README.
   - Files / Changes are Herdr's own mods with `bare: true` in the layout; no local copies.
 - **Themes:** edit only `c-studio-dark.json` / `c-studio-light.json`. `sync.sh` regenerates the
   six accent variants of each from them; new colors (like `studio-glass`) go in the base themes.

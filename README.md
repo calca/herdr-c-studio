@@ -13,6 +13,7 @@ A layout for your coding agents that feels at home on a Mac. Everything you don'
 - **Fits the screen you're on.** On a big monitor the dock stays open; on the laptop it folds away; the layers button in the tab bar (or ⌘B) brings it back.
 - **Mission Control.** ⌘. (or the grid button beside the layers button) shows every agent as a card on the frosted window, grouped by what it needs from you. When one asks a question, answer it right there.
 - **Tasks beside the terminals.** A task board ([Kanzo](https://github.com/emanuele-em/kanzo) first) to hand work to your agents and read what they reply; switch it off in Settings if you don't need it.
+- **Factory.** Start it from the status bar for one space and one Kanzo project: ready tasks get an agent each, in its own worktree and tab. You merge.
 - **Nothing gets lost.** Park a running agent instead of closing it, move tabs between spaces, find anything with ⌘K.
 
 | Tab tray and Tasks, dark | Mission Control, answering agents |
@@ -49,6 +50,16 @@ Spaces, terminals, Files/Changes/Tasks and the central Mission Control panel sha
 - `hooks/copilot/herdr-status.{sh,json}` – Copilot CLI hooks that report the agent status to Herdr (OSC 7501): working, done, and needs you only for a real permission prompt or a question to you (not `permissionRequest`, which fires for every tool); installed in `~/.copilot/hooks`, new Copilot sessions pick them up
 - `keys.c-studio.json` – `layout:c-studio` key bindings, merged into `keys.json`
 - `RECIPE.md` – the brief another agent can rebuild C-Studio from (herdr.dev gallery format), including the shared color, transparency and motion scale
+
+## Factory
+
+The status bar's **Factory** item opens a dialog: pick the space, the Kanzo project, the program (`copilot` or `claude`, one per space), the cap (3 by default) and, optionally, a model. **Start factory** then gives every ready task (todo, not for a human, nothing it waits on) an agent, highest priority first, up to the cap. Each agent gets a git worktree on `factory/<project>-<id>` and a tab of its own, and moves its task to review when done. **Stop factory** starts nothing new and lets the running agents finish; **Stop now…** closes their tabs. Merging stays with you.
+
+What agents may do: run shell commands, write files, and use the Kanzo tools. What they may not (denied for both programs): `git push`, `git merge`, `git rebase`, `git checkout`, `git switch`, `git worktree`, `git branch -D` and `rm -rf`. Their prompt also says to work only in their worktree and never to touch main.
+
+Hand-offs to you: if a working agent has been idle for 2 minutes, blocked on a prompt for 10 minutes, or has stopped, its task moves to review with a comment saying why. A new agent gets 60 seconds to start before that is checked.
+
+Coming next: a review and merge gate in Mission Control (0.3.1), then a lead agent that turns a goal into tasks (0.3.2).
 
 ## Requirements
 

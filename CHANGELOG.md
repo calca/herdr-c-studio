@@ -4,6 +4,8 @@ All notable changes to C-Studio. Versions follow [Semantic Versioning](https://s
 
 ## [Unreleased]
 
+- `mods/c-studio-factory` – Factory engine: Start / Stop from a new status bar item, for one space and one Kanzo project. Ready tasks get an agent each (Copilot CLI or Claude Code, one program per space, up to a cap of 3), in its own git worktree and tab. Agents can't push, merge, rebase, switch branches or remove files recursively; you merge. A task whose agent has been idle for 2 minutes, blocked for 10 or has stopped moves to review with a comment.
+
 ## [0.2.1] – 2026-12-04
 
 ### Fixed

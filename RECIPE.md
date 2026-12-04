@@ -90,6 +90,12 @@ Themes:
     - Chat sends the task prompt to the agent in the active tab (`hc send`, which presses Enter itself); it is off when that tab runs a plain shell. New session opens a tab with that tab's agent (`herdr-app do tab.new`), waits up to 10 s for it to report, then sends the prompt; beside a shell it opens a terminal and types nothing.
   - Its state is remembered per space, and it folds when the window is narrower than 1100 px.
   - If dock + panel would leave the terminal under 900 px, opening the panel folds the dock (`c-studio.dock-yielded`); closing the panel pins it again, unless the dock was toggled meanwhile. `c-studio-tabs` publishes the window size (`c-studio.viewport`) from its render pass.
+- **Factory (`c-studio-factory`):** an engine for Kanzo tasks, one space and one program (`copilot` or `claude`) at a time.
+  - Host: a layout block of `px: 0` (`id: factory`, in `c-studio.json`), invisible, that runs a 5 s loop. Opened as a dialog (`mod.open`, from the status bar item) it is the settings, Start / Stop factory and Stop now….
+  - Lease: the loop runs in one window only. The owner writes `c-studio-factory.lease` `{owner, at}` each tick; another host takes over once it is 6 s old.
+  - Plan: `plan.js` is a pure function from tasks, sessions and agents to actions (start, close, escalate, forget). Ready = todo, not human, no `waits_on`, not tagged `goal`; priority order; at most `cap` live agents. Idle or done for 2 min, blocked for 10 min, or gone → escalate to review; a fresh agent has 60 s grace.
+  - Launch: `git worktree add -b factory/<project>-<id>` under Herdr's `worktrees.directory`, a tab named for the task, then the program with the worker prompt. Copilot: `--allow-tool shell|write|kanzo`, `--deny-tool shell(<cmd>)`, `-i <prompt>`. Claude: `--permission-mode acceptEdits`, `--allowedTools Bash mcp__kanzo`, `--disallowedTools Bash(<cmd>:*)`, `--` and the prompt (the `--` keeps the tool lists from swallowing it); its trust dialog is pre-accepted for the worktree in `~/.claude.json`. Denied: `git push|merge|rebase|checkout|switch|worktree`, `git branch -D`, `rm -rf`.
+  - Settings (project, program, cap, models) are per space, in the shared key `c-studio-factory`.
 - **Status bar:** clicking the branch copies it; ↑ pushes, ↓ runs `git pull --ff-only`.
 - **Update notice:** `install.sh` writes `c-studio.json` (`version`, and `source` when installed from a git clone). Every 6 hours `c-studio-status` reads the `v*` tags of that clone (`git fetch --tags`), else GitHub's tags API, and shows ● C-Studio x.y.z when one is newer. The pill opens `c-studio-update`: the CHANGELOG sections since the installed version; Update runs `git pull --ff-only` and `install.sh` (without a clone it opens the release page); Later skips that version.
 - **⌘-click links (`c-studio-links`):** a code file opens in VS Code at the clicked line (`vscode://file/<path>:<line>:<col>`; from Herdr's `link.line`/`link.column`, so `src/app.ts:42:7`; Herdr skips bare filenames like `app.ts:42` and strips `(42,7)`, which then opens at the top); images and PDFs open in Quick Look (`qlmanage -p`, in the background). Remote terminals, URLs and other files pass to Herdr.
@@ -113,7 +119,7 @@ Themes:
 - **Mods:**
   - `c-studio-dock`, `c-studio-tabs`, `c-studio-pane` (a clone of `pane`), `c-studio-status` (a clone of `workspace-status`), `c-studio-toast` (a clone of `toast`);
   - `c-studio-palette` (popup overlay, 620 wide, at top + 110), `c-studio-switch` (popup overlay, 520 wide, at top + 150), `c-studio-close` (dialog), `c-studio-menu` (popup, 200 wide), `c-studio-launch` (focusable view), `c-studio-mc` (Mission Control, a layout block: cards fade in together), `c-studio-links` (no view: `link.js` exports `handleLink`; `mod.json` `link_handlers` rules match image/PDF and code-file paths).
-  - `kit.js` holds the shared helpers: panel toggling, tab names, dock pinning, move tab, pinned tabs, space colors, program icons. It is identical in dock, tabs, status, palette, close, switch and menu, because imports only resolve inside a mod's folder.
+  - `kit.js` holds the shared helpers: panel toggling, tab names, dock pinning, move tab, pinned tabs, space colors, program icons. It is identical in dock, tabs, status, palette, close, switch, menu and factory, because imports only resolve inside a mod's folder.
 - **Shipped mods used:**
   - `files`, `changes` and `worktree`;
   - `workspace-chrome` for its SVGs (spinner, layers, search, git-branch, terminal, x); the grid icon is `c-studio-tabs/mc.svg`.
@@ -128,11 +134,13 @@ Themes:
   - `app.*`: theme, palette, settings.
 - **Shared keys:**
   - `dock.pinned`, `dock.width`, `dock.folded`, `space.colors`;
-  - `c-studio.move`, `c-studio-palette.space`, `c-studio-palette.recent`, `c-studio-palette.sort`, `c-studio-mc.space`, `c-studio.recent`, `c-studio.pinned`, `c-studio-switch`, `c-studio-launch.folders`, `new-menu.agents`.
+  - `c-studio.move`, `c-studio-palette.space`, `c-studio-palette.recent`, `c-studio-palette.sort`, `c-studio-mc.space`, `c-studio.recent`, `c-studio.pinned`, `c-studio-switch`, `c-studio-launch.folders`, `new-menu.agents`;
+  - `c-studio-factory` (on, space, per-space settings), `c-studio-factory.lease`, `c-studio-factory.sessions` (task, tab, terminal, start time), `c-studio-factory.status` (running, cap, review, error; read by `c-studio-status`).
 - **Programs run:**
   - `git`, read-only (`rev-parse`, `diff --shortstat`, `ls-files`, `rev-list`). The only writes are `git push` / `git pull --ff-only`, and only on a click.
   - `hc get/label/keep`, to move a tab's terminal to another space.
   - `sleep`.
+  - `git worktree add` and `git rev-parse` / `symbolic-ref` (Factory only, on Start), `herdr-app do` for tabs, and the chosen agent program (`copilot` or `claude`).
   - `open vscode://file/…` and `qlmanage -p`, only on a ⌘-click.
 - **Network:** nothing is fetched, except that git push/pull reaches your remote.
 - **Keys** (`keys.c-studio.json`, section `layout:c-studio`):
