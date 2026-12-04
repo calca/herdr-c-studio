@@ -12,7 +12,7 @@ Today you are the conductor: you pick a task, pick an agent, start it, watch it,
 - **Goal → tasks.** You write a goal; a lead agent splits it into Kanzo tasks with dependencies (`waits_on`) and priorities. You can still add tasks by hand; the factory treats them the same.
 - **Parallel work, isolated.** Each task runs in its own git worktree on its own branch, in its own tab, so parallel agents never share files.
 - **Agents talk through tasks.** Comments, moves, new tasks: Kanzo is the bus. A worker that finds more work creates a task; the factory picks it up like any other.
-- **Review by another agent**, preferably another model, before you see it. Problems go back to a worker with the review as a comment.
+- **Review by another agent session** (same program, preferably another model) before you see it. Problems go back to a worker with the review as a comment.
 - **Merge gate.** Nothing reaches main without you. Ready work shows in Mission Control with its summary and changes; you merge (one click) or send it back.
 - **Cap.** At most N agents at once (default 3, in Settings).
 
@@ -48,11 +48,11 @@ You picked **A**: the rules that matter stay in code; intelligence goes where it
 | Role | Who | Runs |
 |---|---|---|
 | Engine | the mod, no LLM | always while Herdr is open and the factory is on |
-| Lead | an agent (default Claude) | one session per goal, until its tasks are planned |
-| Worker | an agent (default Copilot) | one per task in doing |
-| Reviewer | an agent of another program than the worker when one is installed (default Claude) | one per task in review |
+| Lead | the factory's agent program | one session per goal, until its tasks are planned |
+| Worker | the factory's agent program | one per task in doing |
+| Reviewer | the factory's agent program, ideally another model than the worker | one per task in review |
 
-Programs per role are Settings › Factory choices among the installed agents. Lead and reviewer sessions count towards the cap.
+**One program per factory, not per role** (your rule: work uses only Copilot, personal only Claude). Settings › Factory picks the program (among installed agents) and, per role, an optional model passed as `--model` (both programs accept it); empty means the program's default. These are remembered **per space**, so a work space comes back with Copilot and a personal one with Claude. The engine never starts another program than the one set for the space. Lead and reviewer sessions count towards the cap.
 
 ### Task lifecycle on Kanzo
 
@@ -128,7 +128,7 @@ Factory agents start with their program's permission flags so they don't stop at
 - **Status bar:** "Factory on · 3/3 running · 1 to merge"; click to switch on/off.
 - **Dock:** factory tabs live in the project's space like any tab, with the task ref as their name (`web-app#12 · worker`).
 - **Mission Control:** the new Ready to merge section; factory agents as normal cards.
-- **Settings › Factory:** the Herdr space (its folder is the repo; my call), the Kanzo project, cap, programs per role. Worktrees go under Herdr's `worktrees.directory`.
+- **Settings › Factory:** the Herdr space (its folder is the repo; my call), the Kanzo project, cap, the agent program and a model per role (all remembered per space). Worktrees go under Herdr's `worktrees.directory`.
 
 ## Constraints
 
