@@ -73,3 +73,52 @@ test("projects lists slug and name", async () => {
   const k = make(async () => ok({ projects: [{ slug: "a", name: "Alpha" }, { slug: "b" }], tasks: [] }));
   assert.deepEqual(await k.projects(), [{ id: "a", name: "Alpha" }, { id: "b", name: "b" }]);
 });
+
+const sse = (obj) => `event: message\ndata: ${JSON.stringify(obj)}\n\n`;
+const result = (text, isError = false) => sse({ jsonrpc: "2.0", id: 2, result: { content: [{ type: "text", text }], isError } });
+function mcpFetch({ sid = "S1", call = result("Updated. Comment added as factory.") } = {}) {
+  const seen = [];
+  const fetch = async (url, init) => {
+    const body = init.body ? JSON.parse(init.body) : null;
+    seen.push({ url, method: init.method, headers: init.headers, body });
+    const hdr = { get: (n) => (n.toLowerCase() === "mcp-session-id" ? sid : null) };
+    if (body?.method === "initialize") return { ok: true, status: 200, headers: hdr, text: async () => sse({ jsonrpc: "2.0", id: 1, result: {} }) };
+    if (body?.method === "tools/call") return { ok: true, status: 200, headers: hdr, text: async () => call };
+    return { ok: true, status: 202, headers: hdr, text: async () => "" };
+  };
+  return { seen, fetch };
+}
+
+test("escalate runs initialize, initialized, update_task, then ends the session", async () => {
+  const { seen, fetch } = mcpFetch();
+  await make(fetch).escalate("p#29", "why");
+  assert.deepEqual(seen.map((s) => s.method), ["POST", "POST", "POST", "DELETE"]);
+  assert.ok(seen.every((s) => s.url === "http://k/mcp"));
+  assert.equal(seen[0].headers.accept, "application/json, text/event-stream");
+  assert.equal(seen[0].body.method, "initialize");
+  assert.equal(seen[0].headers["mcp-session-id"], undefined);
+  assert.equal(seen[1].body.method, "notifications/initialized");
+  assert.equal(seen[1].headers["mcp-session-id"], "S1");
+  assert.equal(seen[2].headers["mcp-session-id"], "S1");
+  assert.equal(seen[2].body.params.name, "update_task");
+  assert.deepEqual(seen[2].body.params.arguments, { id: "p#29", status: "review", escalated: true, comment: "why" });
+  assert.equal(seen[3].headers["mcp-session-id"], "S1");
+});
+
+test("escalate picks the id 2 data line out of a multi-event SSE body", async () => {
+  const call = sse({ jsonrpc: "2.0", method: "notifications/progress" }) + result("done");
+  await make(mcpFetch({ call }).fetch).escalate("p#1", "c");
+});
+
+test("escalate rejects when the tool reports isError", async () => {
+  await assert.rejects(make(mcpFetch({ call: result("no such task", true) }).fetch).escalate("p#1", "c"), /Kanzo: no such task/);
+});
+
+test("escalate rejects on a JSON-RPC error", async () => {
+  const call = sse({ jsonrpc: "2.0", id: 2, error: { code: -32602, message: "bad args" } });
+  await assert.rejects(make(mcpFetch({ call }).fetch).escalate("p#1", "c"), /Kanzo: bad args/);
+});
+
+test("escalate rejects without a session id", async () => {
+  await assert.rejects(make(mcpFetch({ sid: null }).fetch).escalate("p#1", "c"), /session/);
+});

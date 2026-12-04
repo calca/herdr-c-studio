@@ -139,11 +139,9 @@ export default class StudioFactory extends View {
           const err = await this.closeTab(a.session);
           if (err) out.error = err;
         } else if (a.kind === "escalate") {
-          await kanzo.patch(a.session.id, { status: "review", escalated: true });
+          // One MCP call sets status, flag and comment; the session is kept if it fails.
+          await kanzo.escalate(a.session.ref, escalationComment(a.reason, a.session));
           this.dropSession(a.session);
-          // The session is already dropped, so a failed comment never leads to closing the tab.
-          try { await kanzo.comment(a.session.id, escalationComment(a.reason, a.session)); }
-          catch (e) { out.error = `${a.session.ref}: escalated, but the comment failed: ${String(e?.message ?? e)}`; }
         } else if (a.kind === "forget") {
           this.dropSession(a.session);
         }

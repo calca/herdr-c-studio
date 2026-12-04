@@ -19,6 +19,14 @@ function toTask(t) {
   };
 }
 
+function parseSse(text, id) {
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.startsWith("data:")) continue;
+    try { const m = JSON.parse(line.slice(5)); if (m?.id === id) return m; } catch { /* not JSON */ }
+  }
+  return null;
+}
+
 export function createKanzo({ base, fetch: doFetch = globalThis.fetch }) {
   base = base.replace(/\/+$/, "");
   async function call(path, init) {
@@ -43,7 +51,36 @@ export function createKanzo({ base, fetch: doFetch = globalThis.fetch }) {
       return (d.tasks ?? []).filter((t) => t.project === project).map(toTask);
     },
     async patch(id, fields) { await send("PATCH", `/api/tasks/${id}`, fields); },
-    async comment(id, body) { await send("POST", `/api/tasks/${id}/comments`, { body, author: "factory" }); },
+    // The REST API ignores `escalated` and `author`; MCP's update_task does both in one call.
+    async escalate(ref, comment) {
+      const headers = { "content-type": "application/json", accept: "application/json, text/event-stream" };
+      const post = async (body, sid) => {
+        const r = await doFetch(`${base}/mcp`, {
+          method: "POST", headers: sid ? { ...headers, "mcp-session-id": sid } : headers, body: JSON.stringify(body),
+        });
+        if (!r.ok) throw new Error(`Kanzo ${r.status}: ${(await r.text()).slice(0, 200)}`);
+        return r;
+      };
+      const init = await post({
+        jsonrpc: "2.0", id: 1, method: "initialize",
+        params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "factory", version: "0.3.0" } },
+      });
+      const sid = init.headers?.get?.("mcp-session-id");
+      if (!sid) throw new Error("Kanzo: no MCP session id");
+      try {
+        await post({ jsonrpc: "2.0", method: "notifications/initialized" }, sid);
+        const r = await post({
+          jsonrpc: "2.0", id: 2, method: "tools/call",
+          params: { name: "update_task", arguments: { id: ref, status: "review", escalated: true, comment } },
+        }, sid);
+        const msg = parseSse(await r.text(), 2);
+        if (!msg) throw new Error("Kanzo: no MCP response");
+        if (msg.error) throw new Error(`Kanzo: ${msg.error.message ?? JSON.stringify(msg.error)}`);
+        if (msg.result?.isError) throw new Error(`Kanzo: ${msg.result.content?.[0]?.text ?? "tool error"}`);
+      } finally {
+        await doFetch(`${base}/mcp`, { method: "DELETE", headers: { "mcp-session-id": sid } }).catch(() => {});
+      }
+    },
     async events(since, project, wait = 25) {
       const cursor = since ? `since=${encodeURIComponent(since)}&` : "";
       const q = `${cursor}wait=${wait}&project=${encodeURIComponent(project)}`;
