@@ -20,7 +20,7 @@ async function stopNow() {
   const sessions = shared(SESSIONS) ?? [];
   const closed = await Promise.all(sessions.map(async (s) => {
     if (!s.tab) return true;
-    try { await exec("herdr-app", ["do", "tab.close", JSON.stringify({ id: s.tab, confirmed: true })]); return true; } catch { return false; }
+    try { return (await exec("herdr-app", ["do", "tab.close", JSON.stringify({ id: s.tab, confirmed: true })])).code === 0; } catch { return false; }
   }));
   const { kept, error } = splitClosed(sessions, closed);
   writeStore({ on: false });
