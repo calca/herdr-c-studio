@@ -2,16 +2,21 @@
 // dialog it is where the Factory is configured, started and stopped.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { shared, setShared, props, spaces, theme, closeOverlay, openOverlay, exec, readTextFile, home, nextCommand } from "herdr";
+import { shared, setShared, props, spaces, panes, agents, theme, closeOverlay, openOverlay, exec, readTextFile, writeTextFile, home, appHome, nextCommand } from "herdr";
 import { canLead } from "./lease.js";
 import { resolveUrl, createKanzo } from "./kanzo.js";
 import { emptyStore, configFor, withConfig, readiness, programsFrom, splitClosed } from "./config.js";
+import { plan } from "./plan.js";
+import { ensureWorktree, workerPrompt, argvFor, trustClaude } from "./launch.js";
+import { agentMap, escalationComment, tabName, buildSession, parseDo, findTab, buildStatus, worktreeRoot, withoutSession } from "./engine.js";
 
 const LEASE = "c-studio-factory.lease";
 const STORE = "c-studio-factory";
 const SESSIONS = "c-studio-factory.sessions";
 const STATUS = "c-studio-factory.status";
 
+const TICK_MS = 5000;
+const doCmd = async (name, args) => parseDo(await exec("herdr-app", ["do", name, JSON.stringify(args)]));
 const mine = (s) => !s.machine;
 const readStore = () => shared(STORE) ?? emptyStore();
 const writeStore = (patch) => setShared(STORE, { ...readStore(), ...patch });
@@ -44,6 +49,141 @@ export default class StudioFactory extends View {
     cx.spawn(async () => {
       for (;;) if ((await nextCommand()) === "stop-now") await stopNow();
     });
+    this.busy = false;
+    this.skip = new Set();
+    this.lastStatus = null;
+    this.hold = null;
+    cx.spawn(async (c) => {
+      for (;;) {
+        if (this.leading) await this.step();
+        await c.sleep(TICK_MS);
+      }
+    });
+    cx.spawn(async (c) => {
+      let last = null, project = null;
+      for (;;) {
+        const p = configFor(readStore(), readStore().space).project;
+        if (!this.leading || !p) { last = null; await c.sleep(2000); continue; }
+        if (p !== project) { project = p; last = null; }
+        try {
+          const r = await (await this.kanzo()).events(last, p, 25);
+          last = r.reset ? null : r.last;
+        } catch { await c.sleep(10000); continue; }
+        await this.step();
+        await c.sleep(200);
+      }
+    });
+  }
+
+  async kanzo() {
+    this.base ??= resolveUrl(null, () => readTextFile(`${home()}/kanzo/config.toml`));
+    return createKanzo({ base: await this.base });
+  }
+
+  publish(fields) {
+    const sessions = shared(SESSIONS) ?? [];
+    const cur = shared(STATUS);
+    let error = fields.error;
+    // An error written elsewhere (stop now) survives the step in flight and the next one.
+    if (cur && JSON.stringify(cur) !== JSON.stringify(this.lastStatus) && cur.error) this.hold = { error: cur.error, left: 2 };
+    if (this.hold) {
+      error = error ?? this.hold.error;
+      if (--this.hold.left <= 0) this.hold = null;
+    }
+    this.lastStatus = buildStatus({ ...fields, sessions, error });
+    setShared(STATUS, this.lastStatus);
+  }
+
+  async step() {
+    if (this.busy || !this.leading) return;
+    this.busy = true;
+    let fields = { on: false, cap: configFor(readStore(), readStore().space).cap, tasks: null, error: null };
+    try {
+      fields = await this.runStep();
+    } catch (e) {
+      fields.error = String(e?.message ?? e);
+    } finally {
+      this.busy = false;
+    }
+    if (this.leading) this.publish(fields);
+  }
+
+  async runStep() {
+    const store = readStore();
+    const c = configFor(store, store.space);
+    const ready = readiness(store, spaces().filter(mine).map((x) => x.id), this.programs().map((p) => p.key));
+    const on = store.on && ready.ok;
+    if (!on) this.skip.clear();
+    const out = { on, cap: c.cap, tasks: null, error: store.on && !ready.ok ? ready.why : null };
+    if (!ready.ok) return out;
+    const kanzo = await this.kanzo();
+    try { out.tasks = await kanzo.board(c.project); } catch { out.error = "Kanzo not reachable"; return out; }
+
+    const actions = plan({ on, cap: c.cap, tasks: out.tasks, sessions: shared(SESSIONS) ?? [], agents: agentMap(agents()), skip: this.skip, now: Date.now() });
+    for (const a of actions) {
+      if (!this.leading) break;
+      try {
+        if (a.kind === "start") {
+          if (!readStore().on) continue;
+          const err = await this.startWorker(a.task, store.space, c, kanzo);
+          if (err) { this.skip.add(a.task.ref); out.error = `${a.task.ref}: ${err}`; }
+        } else if (a.kind === "close") {
+          const err = await this.closeTab(a.session);
+          if (err) out.error = err;
+        } else if (a.kind === "escalate") {
+          await kanzo.patch(a.session.id, { status: "review", escalated: true });
+          await kanzo.comment(a.session.id, escalationComment(a.reason, a.session));
+          this.dropSession(a.session);
+        } else if (a.kind === "forget") {
+          this.dropSession(a.session);
+        }
+      } catch (e) {
+        out.error = `${a.task?.ref ?? a.session?.ref}: ${String(e?.message ?? e)}`;
+      }
+    }
+    return out;
+  }
+
+  dropSession(s) {
+    setShared(SESSIONS, withoutSession(shared(SESSIONS) ?? [], s));
+  }
+
+  async closeTab(s) {
+    if (s.tab) {
+      const r = await doCmd("tab.close", { id: s.tab, confirmed: true });
+      if (!r.ok) return `${s.ref}: ${r.error}`;
+    }
+    this.dropSession(s);
+    return null;
+  }
+
+  // Returns an error text, or null once the worker's tab is open and recorded.
+  async startWorker(task, spaceId, c, kanzo) {
+    const space = spaces().find((x) => x.id === spaceId);
+    let wt;
+    try {
+      const raw = await readTextFile(`${appHome()}/settings.json`);
+      wt = await ensureWorktree({ repo: space.folder, root: worktreeRoot(raw, home()), task, exec });
+      if (c.program === "claude") await this.trustFolder(wt.path);
+    } catch (e) {
+      return String(e?.message ?? e);
+    }
+    await kanzo.patch(task.id, { status: "doing" });
+    const argv = argvFor(c.program, c.models.worker, workerPrompt(task, wt));
+    const r = await doCmd("tab.new", { space: spaceId, folder: wt.path, name: tabName(task), argv, focus: false });
+    if (!r.ok) {
+      await kanzo.patch(task.id, { status: "todo" }).catch(() => {});
+      return r.error;
+    }
+    const tab = r.data.tab ?? findTab(panes(), r.data.terminal);
+    setShared(SESSIONS, [...(shared(SESSIONS) ?? []), buildSession(task, wt, { ...r.data, tab }, Date.now())]);
+    return null;
+  }
+
+  async trustFolder(path) {
+    const file = `${home()}/.claude.json`;
+    const text = await readTextFile(file);
+    await writeTextFile(file, JSON.stringify(trustClaude(text ? JSON.parse(text) : {}, path), null, 2), text);
   }
 
   initDialog(cx) {

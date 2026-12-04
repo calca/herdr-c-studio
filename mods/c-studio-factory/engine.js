@@ -1,0 +1,46 @@
+// Pure helpers for the engine loop in main.js.
+
+export function agentMap(list) {
+  const map = {};
+  for (const a of list ?? []) map[a.address] = { status: a.status, since: a.since ?? null };
+  return map;
+}
+
+export function escalationComment(reason, s) {
+  const where = `Its work is on branch ${s.branch} in ${s.worktree}.`;
+  if (reason === "stopped") return `The factory's agent stopped without finishing. ${where}`;
+  if (reason === "idle") return `The factory's agent went quiet for 2 minutes without moving the task. ${where}`;
+  return `The factory's agent has been waiting for an answer for 10 minutes: look at tab ${s.ref} · worker.`;
+}
+
+export const tabName = (task) => `${task.ref} · worker`;
+
+export function buildSession(task, wt, reply, now) {
+  return { ref: task.ref, id: task.id, role: "worker", terminal: reply.terminal ?? null, tab: reply.tab ?? null, worktree: wt.path, branch: wt.branch, started: now };
+}
+
+// What `herdr-app do` printed: JSON on success, {error} (exit 1) on failure.
+export function parseDo(result) {
+  let data = null;
+  try { data = JSON.parse(result.stdout); } catch { data = null; }
+  if (result.code !== 0 || data?.error) return { ok: false, error: data?.error ?? (result.stderr || result.stdout || `exit ${result.code}`).trim(), data };
+  return { ok: true, data: data ?? {}, error: null };
+}
+
+// The tab of a terminal, when the reply names only the terminal (panes() entries).
+export const findTab = (panes, terminal) => panes.find((p) => p.terminal === terminal)?.tab ?? null;
+
+export function buildStatus({ on, sessions, cap, tasks, error }) {
+  return { on: !!on, running: sessions.length, cap, review: (tasks ?? []).filter((t) => t.status === "review").length, error: error ?? null };
+}
+
+export function worktreeRoot(settingsText, userHome) {
+  const directory = (settingsText ? JSON.parse(settingsText) : {})?.worktrees?.directory ?? "~/.herdr/worktrees";
+  if (typeof directory !== "string" || !directory.trim()) throw new Error("worktrees.directory must be a non-empty path.");
+  let path = directory.replace(/\\/g, "/");
+  if (path === "~" || path.startsWith("~/")) path = userHome.replace(/\/$/, "") + path.slice(1);
+  if (!path.startsWith("/")) throw new Error("worktrees.directory must be an absolute path or start with ~/.");
+  return path.replace(/\/+$/, "");
+}
+
+export const withoutSession = (sessions, s) => sessions.filter((x) => x.ref !== s.ref);
