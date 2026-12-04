@@ -21,14 +21,13 @@ const mine = (s) => !s.machine;
 const readStore = () => shared(STORE) ?? emptyStore();
 const writeStore = (patch) => setShared(STORE, { ...readStore(), ...patch });
 
-async function stopNow() {
+async function closeAll() {
   const sessions = shared(SESSIONS) ?? [];
   const closed = await Promise.all(sessions.map(async (s) => {
     if (!s.tab) return true;
     try { return (await exec("herdr-app", ["do", "tab.close", JSON.stringify({ id: s.tab, confirmed: true })])).code === 0; } catch { return false; }
   }));
   const { kept, error } = splitClosed(sessions, closed);
-  writeStore({ on: false });
   setShared(SESSIONS, kept);
   setShared(STATUS, { error });
 }
@@ -46,10 +45,10 @@ export default class StudioFactory extends View {
         await c.sleep(2000);
       }
     });
-    cx.spawn(async () => {
-      for (;;) if ((await nextCommand()) === "stop-now") await stopNow();
-    });
     this.busy = false;
+    cx.spawn(async (c) => {
+      for (;;) if ((await nextCommand()) === "stop-now") await this.stopNow(c);
+    });
     this.skip = new Set();
     this.lastStatus = null;
     this.hold = null;
@@ -73,6 +72,15 @@ export default class StudioFactory extends View {
         await c.sleep(200);
       }
     });
+  }
+
+  // Turns the factory off, then waits for any step in flight and holds the busy guard,
+  // so a start can't add a session after the tabs were closed.
+  async stopNow(c) {
+    writeStore({ on: false });
+    while (this.busy) await c.sleep(100);
+    this.busy = true;
+    try { await closeAll(); } finally { this.busy = false; }
   }
 
   async kanzo() {
@@ -132,8 +140,10 @@ export default class StudioFactory extends View {
           if (err) out.error = err;
         } else if (a.kind === "escalate") {
           await kanzo.patch(a.session.id, { status: "review", escalated: true });
-          await kanzo.comment(a.session.id, escalationComment(a.reason, a.session));
           this.dropSession(a.session);
+          // The session is already dropped, so a failed comment never leads to closing the tab.
+          try { await kanzo.comment(a.session.id, escalationComment(a.reason, a.session)); }
+          catch (e) { out.error = `${a.session.ref}: escalated, but the comment failed: ${String(e?.message ?? e)}`; }
         } else if (a.kind === "forget") {
           this.dropSession(a.session);
         }
@@ -168,6 +178,7 @@ export default class StudioFactory extends View {
     } catch (e) {
       return String(e?.message ?? e);
     }
+    if (!this.leading) return "lost leadership";
     await kanzo.patch(task.id, { status: "doing" });
     const argv = argvFor(c.program, c.models.worker, workerPrompt(task, wt));
     const r = await doCmd("tab.new", { space: spaceId, folder: wt.path, name: tabName(task), argv, focus: false });
@@ -182,8 +193,15 @@ export default class StudioFactory extends View {
 
   async trustFolder(path) {
     const file = `${home()}/.claude.json`;
-    const text = await readTextFile(file);
-    await writeTextFile(file, JSON.stringify(trustClaude(text ? JSON.parse(text) : {}, path), null, 2), text);
+    for (let attempt = 0; ; attempt++) {
+      const text = await readTextFile(file);
+      try {
+        await writeTextFile(file, JSON.stringify(trustClaude(text ? JSON.parse(text) : {}, path), null, 2), text);
+        return;
+      } catch (e) {
+        if (attempt >= 1) throw e;
+      }
+    }
   }
 
   initDialog(cx) {

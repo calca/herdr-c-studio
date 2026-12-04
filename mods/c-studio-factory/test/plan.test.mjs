@@ -101,3 +101,20 @@ test("an idle or blocked agent with unknown age is not escalated", () => {
     assert.deepEqual(out, []);
   }
 });
+
+test("start-up grace: a new session without an agent does nothing and holds its slot", () => {
+  const s = sess(1, { started: NOW - 30_000 });
+  const out = plan(state({ cap: 1, tasks: [task(1, { status: "doing" }), task(2)], sessions: [s] }));
+  assert.deepEqual(out, []);
+});
+
+test("start-up grace also silences close/forget for a session without an agent", () => {
+  const s = sess(1, { started: NOW - 30_000 });
+  assert.deepEqual(plan(state({ tasks: [task(1, { status: "review" })], sessions: [s] })), []);
+});
+
+test("after the grace period a session without an agent is escalated as stopped", () => {
+  const s = sess(1, { started: NOW - 60_000 });
+  const out = plan(state({ tasks: [task(1, { status: "doing" })], sessions: [s] }));
+  assert.deepEqual(out, [{ kind: "escalate", session: s, reason: "stopped" }]);
+});

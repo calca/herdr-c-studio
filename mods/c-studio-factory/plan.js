@@ -1,6 +1,7 @@
 // The factory planner: a pure function from the current state to actions.
 const IDLE_MS = 120_000;
 const BLOCKED_MS = 600_000;
+const START_GRACE_MS = 60_000;
 
 // agents() addresses are `t7`, or `machine/t7` for another machine.
 const sameTerminal = (address, terminal) =>
@@ -31,7 +32,10 @@ export function plan({ on, cap, tasks, sessions, agents, skip, now }) {
   for (const s of sessions) {
     const task = byRef.get(s.ref);
     const agent = agentOf(agents, s.terminal);
-    if (agent) live++;
+    const starting = !agent && s.started != null && now - s.started < START_GRACE_MS;
+    if (agent || starting) live++;
+    // A fresh worker isn't listed by agents() until it reports a status.
+    if (starting) continue;
     actions.push(...look(s, task, agent, now));
   }
   if (!on || tasks === null) return actions;
