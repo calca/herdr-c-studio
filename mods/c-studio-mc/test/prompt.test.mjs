@@ -36,6 +36,32 @@ test("a Claude permission prompt gives its question, options and selection", () 
   });
 });
 
+const CLAUDE_ASK = `────────────────────────────────────────
+ ☐ Validation
+
+Which validation approach should I use for the login form?
+
+❯ 1. Small regex
+     A few hand-written regex checks. No new dependencies.
+  2. validator package
+     Add the \`validator\` npm package for ready-made checks.
+  3. zod
+     Add \`zod\` for schema-based validation.
+  4. Type something.
+────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel
+`;
+
+test("a Claude question keeps its options across the rule and drops their descriptions", () => {
+  assert.deepEqual(parsePrompt(CLAUDE_ASK), {
+    question: "Which validation approach should I use for the login form?",
+    options: ["Small regex", "validator package", "zod", "Type something.", "Chat about this"],
+    selected: 0,
+  });
+});
+
 test("box borders are ignored and the marked option is the selection", () => {
   const p = parsePrompt(COPILOT);
   assert.equal(p.question, "Do you want to run this command?");

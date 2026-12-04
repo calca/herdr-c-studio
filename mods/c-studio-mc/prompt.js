@@ -28,6 +28,8 @@ export function parsePrompt(text) {
       i--;
       break;
     }
+    // Claude's questions put a rule before their last options ("Chat about this").
+    if (RULE.test(l) && options.length && !pending.length && OPTION.test(lines[i - 1] ?? "")) continue;
     if (RULE.test(l)) return null;
     pending.push(l);
   }

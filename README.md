@@ -11,23 +11,24 @@ A layout for your coding agents that feels at home on a Mac. Everything you don'
 - **Quiet by default.** Warm light and dark themes, soft edges, short fades instead of motion, no noise. Notifications only when something went wrong.
 - **One glance, every agent.** Working, done, or waiting on you – in the dock, the tabs and the status bar. ⌘J takes you to the next one that needs you.
 - **Fits the screen you're on.** On a big monitor the dock stays open; on the laptop it folds away; the layers button in the tab bar (or ⌘B) brings it back.
-- **Mission Control.** ⌘. (or the grid button beside the layers button) shows every agent as a card on the frosted window, grouped by what it needs from you.
+- **Mission Control.** ⌘. (or the grid button beside the layers button) shows every agent as a card on the frosted window, grouped by what it needs from you. When one asks a question, answer it right there.
+- **Tasks beside the terminals.** A task board ([Kanzo](https://github.com/emanuele-em/kanzo) first) to hand work to your agents and read what they reply; switch it off in Settings if you don't need it.
 - **Nothing gets lost.** Park a running agent instead of closing it, move tabs between spaces, find anything with ⌘K.
 
-| Tab tray, dark | Mission Control |
+| Tab tray and Tasks, dark | Mission Control, answering agents |
 |---|---|
 | ![Tab tray, dark](docs/tabs-dark.png) | ![Mission Control, dark](docs/mission-control.png) |
-| **Dock pinned, light** | **Tab tray, light** |
+| **Dock pinned, light (parchment)** | **Tab tray and Tasks, light** |
 | ![Dock pinned, light](docs/dock-light.png) | ![Tab tray, light](docs/tabs-light.png) |
 
 ## Contents
 
-Spaces, terminals, Files/Changes and the central Mission Control panel use the same frosted background at 90% opacity. The tab tray and its buttons keep their lighter glass.
+Spaces, terminals, Files/Changes/Tasks and the central Mission Control panel share one frosted background (90% opacity in the dark theme; in the light "parchment" theme the panels are nearly opaque and the frame around them lets the desktop through). The tab tray and its buttons keep their lighter glass. Settings › Look sets density, transparency, focus border, status bar, Tasks and the Dock badge.
 
 - `layouts/c-studio.json` – the layout
 - `layouts/c-studio-mc.json` + `mods/c-studio-mc` – Mission Control (⌘., the grid button in the tab bar, or the palette): a layout of its own, so the dock and terminals step aside and the window glass shows; every agent as a card (icon, title, repo · branch, space, a bar in its status color), newest first, in sections needs you / working / done / idle (click the idle header or press i to fold them), in a dark panel like the dock; drag the window by the header; filter by space with the round pills or Tab, arrows + ↩ or a click go to the agent, a waiting agent's question and options show on its card (click one or press 1–9 to answer), Esc, ⌘. or a click on the title go back (it fades out quietly)
 - `mods/c-studio-dock` – spaces dock with all tabs (pin or fold with ⌘B or the layers button in the tab bar; drag its edge to resize it (220–520 px, remembered), narrow to fold it, auto-pins when the window is ≥1500 px, folds below 1400 px; click the active space to collapse its tabs (a collapsed space shows how many agents are working or done); spaces in their colors (right-click a space to pick one or rename it), program icons in one color, drag to reorder tabs (a light copy of the tab follows the pointer and a slot opens where it will land) or drop one on another space to move it ("Sposta qui"), × on hover)
-- `mods/c-studio-tabs` – tab bar with agent session titles; active tab as a soft pill in the space color, status dot first; centered in one rounded tray with at most 4 tabs, fewer as the window narrows (3 under 1200 px, 2 under 1000, 1 under 800; the active one always shown; the tray never slides over the buttons beside it), round ⌄ and + buttons beside it (⌄ shows how many tabs are hidden and lists them), round F / C panel toggles on the right; ⌘J jumps to the next agent that needs you, in any space
+- `mods/c-studio-tabs` – tab bar with agent session titles; active tab as a soft pill in the space color, status dot first; centered in one rounded tray with at most 4 tabs, fewer as the window narrows (3 under 1200 px, 2 under 1000, 1 under 800; the active one always shown; the tray never slides over the buttons beside it), round ⌄ and + buttons beside it (⌄ shows how many tabs are hidden and lists them), round F / C / T panel toggles on the right; ⌘J jumps to the next agent that needs you, in any space
 - Panes you are not in fade a little (`veil` on the pane frame), so the one you work in stands out
 - `mods/c-studio-pane` – terminal pane header: the pane's name if you gave it one (else the program and the agent's session title), repo-relative folder and git branch; buttons fade in on hover; a maximized pane shows "+N hidden" (click to restore), and its tab gets a badge
 - `mods/c-studio-status` – status bar; starts with machine › space › session (Mac or the remote machine; click to show or hide the dock); click working / needs you / idle to cycle agents, click the branch to copy it; ↑ahead ↓behind pushes or fast-forward pulls; a ● C-Studio x.y.z pill when a newer release is tagged; optional Dock badge with the agents that need you

@@ -4,6 +4,12 @@ All notable changes to C-Studio. Versions follow [Semantic Versioning](https://s
 
 ## [Unreleased]
 
+### Fixed
+
+- Mission Control reads Claude's questions (AskUserQuestion), whose last option sits below a rule, so you can answer them from the card.
+- Mission Control cards of different heights line up at the top.
+- README screenshots refreshed: Tasks panel, answering agents in Mission Control, parchment light theme.
+
 ## [0.2.0] – 2026-12-04
 
 - `mods/c-studio-tasks` – Tasks panel beside Files / Changes (**T** in the tab bar, ⇧⌘T): a task board ([Kanzo](https://github.com/emanuele-em/kanzo) first) to hand tasks to agents and answer them. Pick a project (remembered per tab), filter All / Human / Agents and a status; open a task to read it and its comments, reply (⌘↵ sends), move it to another status, switch it between Human and Agents, send it to the agent beside (**Chat**) or start a **New session** with the same agent. ↗ opens the full board; Settings picks the provider. Providers are adapters (`providers/<name>.js`), so other boards, local or remote, can be added
