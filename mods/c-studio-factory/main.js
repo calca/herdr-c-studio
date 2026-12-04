@@ -222,8 +222,8 @@ export default class StudioFactory extends View {
     const putBack = () => kanzo.patch(task.id, { status: "todo" }).catch(() => {});
     // Stop now writes on:false first, so a start that began earlier backs out here.
     if (!readStore().on) { await putBack(); return null; }
-    const argv = argvFor(c.program, c.models.worker, workerPrompt(task, wt));
-    const r = await doCmd("tab.new", { space: spaceId, folder: wt.path, name: tabName(task), argv, focus: false });
+    const argv = argvFor(c.program, "worker", c.models.worker, workerPrompt(task, wt));
+    const r = await doCmd("tab.new", { space: spaceId, folder: wt.path, name: tabName(task, "worker"), argv, focus: false });
     if (!r.ok) {
       await putBack();
       return r.error;

@@ -13,10 +13,11 @@ export function escalationComment(reason, s) {
   return `The factory's agent has been waiting for an answer for 10 minutes: look at tab ${s.ref} · worker.`;
 }
 
-export const tabName = (task) => `${task.ref} · worker`;
+export const tabName = (task, role) => `${task.ref} · ${role}`;
 
-export function buildSession(task, wt, reply, now) {
-  return { ref: task.ref, id: task.id, role: "worker", terminal: reply.terminal ?? null, tab: reply.tab ?? null, worktree: wt.path, branch: wt.branch, started: now };
+export function buildSession(task, wt, reply, now, role = "worker") {
+  const s = { ref: task.ref, id: task.id, role, terminal: reply.terminal ?? null, tab: reply.tab ?? null, worktree: wt.path, branch: wt.branch, started: now };
+  return role === "lead" ? { ...s, goal: task.id } : s;
 }
 
 // What `herdr-app do` printed: JSON on success, {error} (exit 1) on failure.
@@ -72,4 +73,5 @@ export const restorable = (sessions, tasks) => {
   return sessions.filter((s) => doing.has(s.ref));
 };
 
-export const withoutSession = (sessions, s) => sessions.filter((x) => x.ref !== s.ref);
+export const sameSession = (a, b) => a.ref === b.ref && a.role === b.role;
+export const withoutSession = (sessions, s) => sessions.filter((x) => !sameSession(x, s));

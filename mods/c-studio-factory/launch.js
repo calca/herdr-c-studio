@@ -6,6 +6,10 @@ const slug = (task) => `${task.project}-${task.id}`;
 export const branchFor = (task) => `factory/${slug(task)}`;
 export const worktreePath = (root, repo, task) => `${root.replace(/\/+$/, "")}/${base(repo)}/factory-${slug(task)}`;
 
+const goalSlug = (task) => `${task.project}-goal-${task.id}`;
+export const leadBranchFor = (task) => `factory/${goalSlug(task)}`;
+export const leadWorktreePath = (root, repo, task) => `${root.replace(/\/+$/, "")}/${base(repo)}/factory-${goalSlug(task)}`;
+
 const git = (exec, cwd, args) => exec("git", args, { cwd });
 
 export async function defaultBranch(repo, exec) {
@@ -25,9 +29,9 @@ async function real(exec, dir) {
   return r.code === 0 && r.stdout.trim() ? r.stdout.trim() : dir;
 }
 
-export async function ensureWorktree({ repo, root, task, exec }) {
-  const branch = branchFor(task);
-  const path = worktreePath(root, repo, task);
+export async function ensureWorktree({ repo, root, task, exec, branch, path }) {
+  branch = branch ?? branchFor(task);
+  path = path ?? worktreePath(root, repo, task);
   const list = await git(exec, repo, ["worktree", "list", "--porcelain"]);
   if (list.code !== 0) throw new Error((list.stderr || list.stdout || "git worktree list failed").trim());
   const wanted = await real(exec, path);
@@ -49,27 +53,56 @@ export async function ensureWorktree({ repo, root, task, exec }) {
 }
 
 export function workerPrompt(task, { branch, path }) {
+  const goalTag = (task.tags ?? []).find((t) => /^g\d+$/.test(t));
   return [
     `You are a factory worker on Kanzo task ${task.ref}: ${task.title}.`,
     "Read it first with the Kanzo get_task tool, including its comments (a review or a merge conflict may be waiting for you there).",
     `Work only in this folder (${path}) on branch ${branch}. Commit your work on this branch. Never push, merge, rebase onto or switch to the main branch.`,
     "Run the project's tests before you finish.",
     "When done, move the task to review with a handoff comment: Completed, Remaining, Verified, Next step.",
-    `If you find more work, create a new task in project ${task.project} with create_task (use waits_on if it blocks this one) and keep going on yours.`,
-    "If you are stuck or need a decision from a human, move the task to review with escalated true and ask your question in the comment.",
+    `If you find more work, create a new task in project ${task.project} with create_task (use waits_on if it blocks this one${goalTag ? `, and tag it ${goalTag} too` : ""}) and keep going on yours.`,
+    "If you are stuck or need a decision from a human, move the task to review with tag ask and your question in the comment.",
   ].join("\n");
+}
+
+export function reviewerPrompt(task, { branch, path }, base) {
+  return [
+    `You are a factory reviewer on Kanzo task ${task.ref}: ${task.title}.`,
+    "Read it first with the Kanzo get_task tool.",
+    `Work only in this folder (${path}) on branch ${branch}. You never edit code and never merge.`,
+    `Look at the changes with: git diff ${base}...HEAD`,
+    "Run the project's tests.",
+    "If it looks good, call update_task to move it to review with escalated true and tags merge (keep any g<id> tag), with a short summary comment.",
+    "If it needs changes, call update_task to move it to todo with a comment that starts with: Review: changes requested",
+  ].join("\n");
+}
+
+export function leadPrompt(goal, { branch, path }, { resume } = {}) {
+  const lines = [
+    `You are the factory lead for goal ${goal.ref}: ${goal.title}.`,
+    "Read it first with the Kanzo get_task tool, and look at the repo.",
+    `Work only in this folder (${path}) on branch ${branch}. You never edit code and never merge.`,
+    `Plan the goal as tasks in project ${goal.project}, tagged g${goal.id}, with priorities and waits_on, at most 15 tasks total.`,
+    "Keep one comment titled Plan on the goal up to date with your plan and progress.",
+    "When woken about a task that asks a question: if it is technical, answer it in a comment, remove the ask tag and move the task to todo; otherwise escalate it (set escalated true and tag it lead) for a human to decide.",
+    "When told all tasks merged, write a summary comment and move the goal to review with escalated true and tag finished.",
+  ];
+  if (resume) lines.splice(1, 0, "You are resuming: read the Plan comment first.");
+  return lines.join("\n");
 }
 
 const DENIED = ["git push", "git merge", "git rebase", "git checkout", "git switch", "git worktree", "git branch -D", "rm -rf"];
 
-export function argvFor(program, model, prompt) {
+export function argvFor(program, role, model, prompt) {
   const m = model ? ["--model", model] : [];
   if (program === "copilot") {
-    return ["copilot", "--allow-tool", "shell", "--allow-tool", "write", "--allow-tool", "kanzo",
+    const allow = role === "worker" ? ["--allow-tool", "shell", "--allow-tool", "write", "--allow-tool", "kanzo"] : ["--allow-tool", "shell", "--allow-tool", "kanzo"];
+    return ["copilot", ...allow,
       ...DENIED.flatMap((d) => ["--deny-tool", `shell(${d})`]), ...m, "-i", prompt];
   }
   if (program === "claude") {
-    return ["claude", "--permission-mode", "acceptEdits", "--allowedTools", "Bash", "mcp__kanzo",
+    const mode = role === "worker" ? "acceptEdits" : "default";
+    return ["claude", "--permission-mode", mode, "--allowedTools", "Bash", "mcp__kanzo",
       "--disallowedTools", ...DENIED.map((d) => `Bash(${d}:*)`), ...m, "--", prompt]; // "--" stops the variadic tool lists swallowing the prompt
   }
   throw new Error(`Unknown program: ${program}`);

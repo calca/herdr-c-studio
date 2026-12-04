@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agentMap, escalationComment, buildSession, parseDo, findTab, buildStatus, boardOf, worktreeRoot, withoutSession } from "../engine.js";
+import { agentMap, escalationComment, buildSession, parseDo, findTab, buildStatus, boardOf, worktreeRoot, withoutSession, sameSession, tabName } from "../engine.js";
 
 const s = { ref: "p#1", branch: "factory/p-1", worktree: "/w/p/factory-p-1" };
 
@@ -15,6 +15,15 @@ test("escalation comments", () => {
 test("buildSession", () => {
   assert.deepEqual(buildSession({ ref: "p#1", id: 1 }, { path: "/w", branch: "b" }, { tab: "x", terminal: "t1" }, 9),
     { ref: "p#1", id: 1, role: "worker", terminal: "t1", tab: "x", worktree: "/w", branch: "b", started: 9 });
+});
+test("buildSession for a lead records the goal id", () => {
+  assert.deepEqual(buildSession({ ref: "p#5", id: 5 }, { path: "/w", branch: "b" }, { tab: "x", terminal: "t1" }, 9, "lead"),
+    { ref: "p#5", id: 5, role: "lead", terminal: "t1", tab: "x", worktree: "/w", branch: "b", started: 9, goal: 5 });
+});
+test("tabName per role", () => {
+  assert.equal(tabName({ ref: "p#1" }, "worker"), "p#1 · worker");
+  assert.equal(tabName({ ref: "p#1" }, "review"), "p#1 · review");
+  assert.equal(tabName({ ref: "p#1" }, "lead"), "p#1 · lead");
 });
 test("parseDo", () => {
   assert.deepEqual(parseDo({ code: 0, stdout: '{"tab":"a"}', stderr: "" }), { ok: true, data: { tab: "a" }, error: null });
@@ -50,6 +59,13 @@ test("worktreeRoot", () => {
 });
 test("withoutSession", () => {
   assert.deepEqual(withoutSession([s, { ref: "p#2" }], s), [{ ref: "p#2" }]);
+});
+test("withoutSession keeps the other role", () => {
+  const worker = { ref: "p#1", role: "worker" };
+  const review = { ref: "p#1", role: "review" };
+  assert.deepEqual(withoutSession([worker, review], worker), [review]);
+  assert.ok(!sameSession(worker, review));
+  assert.ok(sameSession(worker, { ...worker }));
 });
 
 import { graceSessions, restorable } from "../engine.js";

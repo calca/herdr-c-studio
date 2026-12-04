@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { branchFor, worktreePath, defaultBranch, ensureWorktree, workerPrompt, argvFor, trustClaude } from "../launch.js";
+import { branchFor, worktreePath, defaultBranch, ensureWorktree, workerPrompt, reviewerPrompt, leadPrompt, leadBranchFor, leadWorktreePath, argvFor, trustClaude } from "../launch.js";
 
 const task = { project: "web", id: 12, ref: "web#12", title: "Fix login" };
 const exec = (cmd, args, { cwd } = {}) => new Promise((res) =>
@@ -30,21 +30,71 @@ test("the prompt names the task, folder and branch", () => {
   for (const s of ["web#12", "/w/app/factory-web-12", "factory/web-12", "Never push"]) assert.ok(p.includes(s), s);
 });
 
+test("worker prompt asks with tag ask and passes the goal tag to follow-up tasks", () => {
+  const p = workerPrompt({ ...task, tags: ["g33"] }, { branch: "factory/web-12", path: "/w/app/factory-web-12" });
+  assert.ok(p.includes("tag ask"), p);
+  assert.ok(!/escalated/.test(p), p);
+  assert.ok(p.includes("g33"), p);
+});
+
 test("copilot gets allow and deny flags, the model only when set, the prompt last after -i", () => {
-  const a = argvFor("copilot", "", "hi");
+  const a = argvFor("copilot", "worker", "", "hi");
   assert.deepEqual(a.slice(-2), ["-i", "hi"]);
   assert.ok(a.includes("shell(git push)"));
   assert.ok(!a.includes("--model"));
-  const b = argvFor("copilot", "gpt-5", "hi");
+  const b = argvFor("copilot", "worker", "gpt-5", "hi");
   const i = b.indexOf("--model");
   assert.deepEqual(b.slice(i, i + 2), ["--model", "gpt-5"]);
 });
 
 test("claude gets acceptEdits and the prompt last", () => {
-  const a = argvFor("claude", "sonnet", "hi");
+  const a = argvFor("claude", "worker", "sonnet", "hi");
   assert.deepEqual(a.slice(-2), ["--", "hi"]);
   assert.ok(a.includes("acceptEdits"));
   assert.ok(a.includes("Bash(git push:*)"));
+});
+
+test("reviewer and lead argv have no write (copilot)", () => {
+  const worker = argvFor("copilot", "worker", "", "hi");
+  assert.ok(worker.includes("write"));
+  for (const role of ["reviewer", "lead"]) {
+    const a = argvFor("copilot", role, "", "hi");
+    assert.ok(!a.includes("write"), role);
+    assert.ok(a.includes("shell"), role);
+    assert.ok(a.includes("kanzo"), role);
+    assert.ok(a.includes("shell(git push)"), role);
+  }
+});
+
+test("reviewer and lead argv use permission-mode default (claude)", () => {
+  for (const role of ["reviewer", "lead"]) {
+    const a = argvFor("claude", role, "", "hi");
+    assert.ok(a.includes("default"), role);
+    assert.ok(!a.includes("acceptEdits"), role);
+    const i = a.indexOf("--allowedTools");
+    assert.deepEqual(a.slice(i, i + 3), ["--allowedTools", "Bash", "mcp__kanzo"]);
+  }
+});
+
+test("reviewer prompt reads the task, diffs against base, never edits or merges", () => {
+  const p = reviewerPrompt({ ...task, tags: ["g33"] }, { branch: "factory/web-12", path: "/w/app/factory-web-12" }, "main");
+  for (const s of ["git diff main...HEAD", "escalated", "merge", "g<id>", "Review: changes requested", "never edit", "never merge"])
+    assert.match(p, new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"));
+});
+
+test("lead prompt mentions the 15-task limit, the Plan comment and finishing the goal", () => {
+  const goal = { project: "web", id: 33, ref: "web#33", title: "Ship X" };
+  const wt = { branch: "factory/web-goal-33", path: "/w/app/factory-web-goal-33" };
+  const p = leadPrompt(goal, wt, {});
+  for (const s of ["15", "Plan", "finished"]) assert.ok(p.includes(s), s);
+  assert.ok(!/resuming/i.test(p));
+  const resumed = leadPrompt(goal, wt, { resume: true });
+  assert.match(resumed, /resuming.*Plan/i);
+});
+
+test("lead worktree path and branch", () => {
+  assert.equal(leadBranchFor({ project: "web", id: 33 }), "factory/web-goal-33");
+  assert.equal(leadWorktreePath("/w", "/src/app", { project: "web", id: 33 }), "/w/app/factory-web-goal-33");
 });
 
 test("trustClaude marks the folder trusted and keeps the rest", () => {
@@ -56,6 +106,20 @@ test("trustClaude marks the folder trusted and keeps the rest", () => {
   assert.equal(out.theme, "x");
   assert.equal(src.projects["/b"].hasTrustDialogAccepted, false);
   assert.equal(trustClaude({}, "/c").projects["/c"].hasTrustDialogAccepted, true);
+});
+
+test("ensureWorktree takes an explicit branch and path for the lead", async () => {
+  const r = await repo("main");
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "factory-root-")));
+  const goal = { project: "web", id: 33 };
+  try {
+    const branch = leadBranchFor(goal);
+    const p = leadWorktreePath(root, r, goal);
+    const a = await ensureWorktree({ repo: r, root, task: goal, exec, branch, path: p });
+    assert.equal(a.branch, "factory/web-goal-33");
+    assert.equal(a.path, p);
+    assert.ok(fs.existsSync(p));
+  } finally { rm(r, root); }
 });
 
 test("ensureWorktree makes a branch from the default branch, then reuses it", async () => {
