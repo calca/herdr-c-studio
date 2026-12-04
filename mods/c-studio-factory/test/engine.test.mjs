@@ -35,22 +35,75 @@ test("findTab", () => {
   assert.equal(findTab([{ terminal: "t1", tab: "a" }, { terminal: null, tab: "b" }], "t1"), "a");
   assert.equal(findTab([], "t1"), null);
 });
-test("buildStatus counts reviews and sessions", () => {
-  assert.deepEqual(buildStatus({ on: true, sessions: [s], cap: 2, tasks: [{ ref: "p#2", id: 2, title: "T", status: "review", human: false, escalated: false, tags: [], waiting: [], priority: 2, position: 0 }], error: undefined }), { on: true, running: 1, cap: 2, review: 1, error: null, queue: [], reviews: [{ ref: "p#2", id: 2, title: "T", human: false, escalated: false, waiting: [] }], needs: [], doing: [] });
-  assert.equal(buildStatus({ on: false, sessions: [], cap: 3, tasks: null }).review, 0);
+test("buildStatus reports toMerge, goals and leadCap, replacing review/reviews/doing", () => {
+  const tasks = [{ ref: "p#2", id: 2, title: "T", status: "review", escalated: true, tags: ["merge"], waiting: [], priority: 2, position: 0 }];
+  const out = buildStatus({ on: true, sessions: [s], cap: 2, tasks, error: undefined, stats: { "p#2": { added: 3, removed: 1, files: 1 } }, summaries: { "p#2": "Done" }, results: { x: { ok: true } } });
+  assert.deepEqual(out, {
+    on: true, running: 1, cap: 2, toMerge: 1, error: null, goals: [], leadCap: 1, results: { x: { ok: true } },
+    queue: [], working: [{ ref: "p#1", id: undefined, title: "p#1", role: undefined, terminal: null }],
+    merge: [{ ref: "p#2", id: 2, title: "T", summary: "Done", stats: { added: 3, removed: 1, files: 1 } }],
+    needs: [],
+  });
+  assert.ok(!("review" in out) && !("reviews" in out) && !("doing" in out));
+  assert.equal(buildStatus({ on: false, sessions: [], cap: 3, tasks: null }).toMerge, 0);
 });
-test("boardOf splits the project into queue, review and needs-you", () => {
+test("boardOf splits the project into queue, working, merge and needs-you", () => {
   const t = (id, more) => ({ id, ref: `p#${id}`, title: `T${id}`, status: "todo", human: false, escalated: false, waiting: [], tags: [], priority: 2, position: id, ...more });
   const tasks = [t(1), t(2, { waiting: [1] }), t(3, { priority: 1 }), t(4, { human: true }), t(5, { tags: ["goal"] }), t(6, { status: "doing" }), t(7),
-    t(8, { status: "review" }), t(9, { status: "review", escalated: true }), t(10, { status: "done", escalated: true }), t(11, { human: true, waiting: [1] })];
-  const b = boardOf(tasks, [{ ref: "p#7" }]);
+    t(8, { status: "review", escalated: true, tags: ["merge"] }), t(9, { status: "review", escalated: true }), t(10, { status: "done", escalated: true }), t(11, { human: true, waiting: [1] })];
+  const b = boardOf(tasks, [{ ref: "p#7", id: 7, role: "worker", terminal: "t7" }]);
   assert.deepEqual(b.queue.map((q) => q.ref), ["p#3", "p#1", "p#2"]);
-  assert.deepEqual(b.reviews.map((q) => q.ref), ["p#8"]);
-  assert.deepEqual(b.needs.map((q) => q.ref), ["p#9", "p#4"]);
-  assert.deepEqual(b.doing.map((q) => q.ref), ["p#6"]);
+  assert.deepEqual(b.merge.map((q) => q.ref), ["p#8"]);
+  assert.deepEqual(b.needs.map((q) => q.ref), ["p#9"]);
+  assert.deepEqual(b.working, [{ ref: "p#7", id: 7, title: "T7", role: "worker", terminal: "t7" }]);
+  assert.equal(b.toMerge, 1);
   assert.deepEqual(b.queue[2], { ref: "p#2", id: 2, title: "T2", human: false, escalated: false, waiting: [1] });
   assert.equal(boardOf(Array.from({ length: 12 }, (_, i) => t(i + 1)), []).queue.length, 8);
-  assert.deepEqual(boardOf(null, []), { queue: [], reviews: [], needs: [], doing: [] });
+  assert.deepEqual(boardOf(null, []), { queue: [], working: [], merge: [], needs: [], toMerge: 0 });
+});
+test("merge column holds approved tasks with stats", () => {
+  const t = { id: 2, ref: "p#2", title: "T2", status: "review", escalated: true, tags: ["merge"], waiting: [], priority: 2, position: 0, human: false };
+  const b = boardOf([t], [], { "p#2": { added: 10, removed: 4, files: 2 } }, { "p#2": "First line" });
+  assert.deepEqual(b.merge, [{ ref: "p#2", id: 2, title: "T2", summary: "First line", stats: { added: 10, removed: 4, files: 2 } }]);
+  // No stats or summary yet: the card still shows, with nothing to show for them.
+  const b2 = boardOf([t], [], {}, {});
+  assert.deepEqual(b2.merge, [{ ref: "p#2", id: 2, title: "T2", summary: null, stats: null }]);
+});
+test("needs says who asks", () => {
+  const t = (id, tags, more) => ({ id, ref: `p#${id}`, title: `T${id}`, status: "review", escalated: true, tags, waiting: [], priority: 2, position: id, human: false, ...more });
+  const tasks = [
+    t(1, ["lead"]), // a goal's child task escalated by the lead
+    t(2, ["factory"]), // the engine's own escalation
+    t(3, []), // the worker simply asked (default)
+    t(4, ["goal", "factory"]), // a goal escalated for another reason (not finished)
+    t(5, ["goal", "finished"]), // a finished goal
+    t(6, ["merge"]), // waiting for merge, not a need
+  ];
+  const b = boardOf(tasks, []);
+  assert.deepEqual(b.needs, [
+    { ref: "p#1", id: 1, title: "T1", from: "lead" },
+    { ref: "p#2", id: 2, title: "T2", from: "factory" },
+    { ref: "p#3", id: 3, title: "T3", from: "worker" },
+    { ref: "p#4", id: 4, title: "T4", from: "factory", goal: true },
+    { ref: "p#5", id: 5, title: "T5", from: "lead", goal: true, finished: true },
+  ]);
+});
+test("goals with progress and lead cap are in buildStatus", () => {
+  const goal = { id: 9, ref: "p#9", title: "G", status: "doing", tags: ["goal"], escalated: false, waiting: [], priority: 2, position: 0, human: true };
+  const child = { id: 10, ref: "p#10", title: "C", status: "done", tags: ["g9"], escalated: false, waiting: [], priority: 2, position: 1, human: false };
+  const out = buildStatus({ on: true, sessions: [], cap: 3, tasks: [goal, child] });
+  assert.deepEqual(out.goals, [{ ref: "p#9", id: 9, title: "G", state: "running", done: 1, total: 1 }]);
+  assert.equal(out.leadCap, 2);
+});
+test("working lists roles for every live session", () => {
+  const tasks = [{ id: 1, ref: "p#1", title: "T1", status: "doing", tags: [], escalated: false, waiting: [], priority: 2, position: 0, human: false }];
+  const sessions = [{ ref: "p#1", id: 1, role: "worker", terminal: "t1" }, { ref: "p#2", id: 2, role: "reviewer", terminal: "t2" }, { ref: "p#3", id: 3, role: "lead", terminal: null }];
+  const b = boardOf(tasks, sessions);
+  assert.deepEqual(b.working, [
+    { ref: "p#1", id: 1, title: "T1", role: "worker", terminal: "t1" },
+    { ref: "p#2", id: 2, title: "p#2", role: "reviewer", terminal: "t2" },
+    { ref: "p#3", id: 3, title: "p#3", role: "lead", terminal: null },
+  ]);
 });
 test("worktreeRoot", () => {
   assert.equal(worktreeRoot(null, "/Users/a"), "/Users/a/.herdr/worktrees");

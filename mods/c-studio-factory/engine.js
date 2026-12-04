@@ -1,4 +1,5 @@
 // Pure helpers for the engine loop in main.js.
+import { goalsOf, leadCap } from "./goals.js";
 
 export function agentMap(list) {
   const map = {};
@@ -31,28 +32,51 @@ export function parseDo(result) {
 // The tab of a terminal, when the reply names only the terminal (panes() entries).
 export const findTab = (panes, terminal) => panes.find((p) => p.terminal === terminal)?.tab ?? null;
 
-export function buildStatus({ on, sessions, cap, tasks, error }) {
-  return { on: !!on, running: sessions.length, cap, review: (tasks ?? []).filter((t) => t.status === "review").length, error: error ?? null, ...boardOf(tasks, sessions) };
+export function buildStatus({ on, sessions, cap, tasks, error, stats, summaries, results }) {
+  const board = boardOf(tasks, sessions, stats, summaries);
+  return {
+    on: !!on, running: (sessions ?? []).length, cap, error: error ?? null, ...board,
+    goals: goalsOf(tasks), leadCap: leadCap(cap), results: results ?? {},
+  };
 }
 
-// Mission Control's Factory board. Queue: the todo tasks a worker can take, ready ones first.
-// Review: finished work waiting for a person. Needs you: escalated tasks and the ready ones for a person.
+// Mission Control's Factory board: Queue (ready todo tasks), Working (one card per live session),
+// To merge (approved work waiting on you) and Needs you (escalated tasks and finished goals).
 const COLUMN_MAX = 8;
 const card = (t) => ({ ref: t.ref, id: t.id, title: t.title, human: t.human, escalated: t.escalated, waiting: t.waiting });
 const order = (a, b) => a.priority - b.priority || a.position - b.position;
-export function boardOf(tasks, sessions) {
+
+// Who asks: a tag on the task, read straight off instead of fetching a comment.
+const from = (t) => (t.tags.includes("lead") ? "lead" : t.tags.includes("factory") ? "factory" : "worker");
+const needCard = (t) => {
+  const c = { ref: t.ref, id: t.id, title: t.title, from: from(t) };
+  if (t.tags.includes("goal")) c.goal = true;
+  return c;
+};
+const finishedCard = (g) => ({ ref: g.ref, id: g.id, title: g.title, from: "lead", goal: true, finished: true });
+
+export function boardOf(tasks, sessions, stats, summaries) {
   const taken = new Set((sessions ?? []).map((s) => s.ref));
-  const all = (tasks ?? []).filter((t) => !t.tags.includes("goal"));
-  const queue = all.filter((t) => t.status === "todo" && !t.human && !taken.has(t.ref))
+  const all = tasks ?? [];
+  const byRef = new Map(all.map((t) => [t.ref, t]));
+
+  const queue = all.filter((t) => t.status === "todo" && !t.human && !t.tags.includes("goal") && !taken.has(t.ref))
     .sort((a, b) => (a.waiting.length > 0) - (b.waiting.length > 0) || order(a, b));
-  const reviews = all.filter((t) => t.status === "review" && !t.escalated).sort(order);
+
+  const working = (sessions ?? []).map((s) => ({ ref: s.ref, id: s.id, title: byRef.get(s.ref)?.title ?? s.ref, role: s.role, terminal: s.terminal ?? null }));
+
+  const merge = all.filter((t) => t.status === "review" && t.escalated && t.tags.includes("merge")).sort(order)
+    .map((t) => ({ ref: t.ref, id: t.id, title: t.title, summary: summaries?.[t.ref] ?? null, stats: stats?.[t.ref] ?? null }));
+
   const needs = [
-    ...all.filter((t) => t.escalated && t.status !== "done").sort(order),
-    ...all.filter((t) => t.human && !t.escalated && t.status === "todo" && t.waiting.length === 0).sort(order),
+    ...all.filter((t) => t.escalated && t.status === "review" && !t.tags.includes("merge") && !t.tags.includes("finished")).sort(order).map(needCard),
+    ...all.filter((t) => t.tags.includes("goal") && t.status === "review" && t.escalated && t.tags.includes("finished")).sort(order).map(finishedCard),
   ];
-  // Doing: titles for the Working column's cards.
-  const doing = all.filter((t) => t.status === "doing" && !t.escalated);
-  return { queue: queue.slice(0, COLUMN_MAX).map(card), reviews: reviews.slice(0, COLUMN_MAX).map(card), needs: needs.slice(0, COLUMN_MAX).map(card), doing: doing.map(card) };
+
+  return {
+    queue: queue.slice(0, COLUMN_MAX).map(card), working: working.slice(0, COLUMN_MAX),
+    merge: merge.slice(0, COLUMN_MAX), needs: needs.slice(0, COLUMN_MAX), toMerge: merge.length,
+  };
 }
 
 export function worktreeRoot(settingsText, userHome) {

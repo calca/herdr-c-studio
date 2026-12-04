@@ -150,7 +150,7 @@ export default class StudioFactory extends View {
       error = error ?? this.hold.error;
       if (--this.hold.left <= 0) this.hold = null;
     }
-    this.lastStatus = buildStatus({ ...fields, sessions, error });
+    this.lastStatus = buildStatus({ ...fields, sessions, error, stats: this.stats, summaries: this.summaries, results: shared(RESULTS) });
     if (JSON.stringify(this.lastStatus) !== JSON.stringify(cur)) setShared(STATUS, this.lastStatus);
   }
 
@@ -235,7 +235,26 @@ export default class StudioFactory extends View {
     this.prev = byRef;
     await this.handleRequests(kanzo, c, store.space, out.tasks);
     await this.updateStats(c, store.space, out.tasks);
+    await this.updateSummaries(kanzo, out.tasks);
     return out;
+  }
+
+  // The to-merge card's summary: the first line of the task's last comment, cached per ref so a
+  // task already in the merge column is not re-fetched on every pass. A ref that leaves the merge
+  // column (sent back, merged) drops out of the cache, so it is fetched again if it comes back.
+  async updateSummaries(kanzo, tasks) {
+    this.summaries ??= {};
+    this.mergeRefs ??= new Set();
+    const merge = new Set((tasks ?? []).filter((t) => t.status === "review" && t.escalated && t.tags.includes("merge")).map((t) => t.ref));
+    for (const ref of this.mergeRefs) if (!merge.has(ref)) { this.mergeRefs.delete(ref); delete this.summaries[ref]; }
+    for (const ref of merge) {
+      if (this.mergeRefs.has(ref)) continue;
+      this.mergeRefs.add(ref);
+      try {
+        const text = await kanzo.lastComment(ref);
+        this.summaries[ref] = (text ?? "").split("\n")[0] || null;
+      } catch { /* the card shows no summary */ }
+    }
   }
 
   clearInbox(goal) {
@@ -352,7 +371,7 @@ export default class StudioFactory extends View {
     const stats = {};
     let base = null;
     for (const t of tasks ?? []) {
-      if (!(t.status === "review" && (t.tags.includes("merge") || t.escalated))) continue;
+      if (!(t.status === "review" && t.tags.includes("merge"))) continue;
       try {
         const branch = this.branchOf(t);
         const head = await exec("git", ["rev-parse", branch], { cwd: space.folder });

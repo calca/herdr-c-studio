@@ -193,7 +193,7 @@ export default class WorkspaceStatus extends View {
     const fac = shared("c-studio-factory.status"), facSpace = shared("c-studio-factory")?.space;
     const facErr = fac?.error ? String(fac.error) : null;
     const facText = fac?.on || facErr
-      ? `Factory · ${fac.running ?? 0}/${fac.cap ?? 0}${fac.review > 0 ? ` · ${fac.review} in review` : ""}` : "Factory";
+      ? `Factory · ${fac.running ?? 0}/${fac.cap ?? 0}${fac.toMerge > 0 ? ` · ${fac.toMerge} to merge` : ""}` : "Factory";
     const facColor = facErr ? (t.ansi1 ?? t.blocked) : fac?.on ? t.accent : soft;
     const click = (el, id, action) => el.id(id).h(24).px(8).rounded(7).cursor_pointer()
       .hover((s) => s.bg(t.hover)).on_click((_e, cx) => action(cx));
