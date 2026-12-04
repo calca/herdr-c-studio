@@ -5,6 +5,8 @@ All notable changes to C-Studio. Versions follow [Semantic Versioning](https://s
 ## [Unreleased]
 
 - `mods/c-studio-factory` – Factory engine: Start / Stop from a new status bar item, for one space and one Kanzo project. Ready tasks get an agent each (Copilot CLI or Claude Code, one program per space, up to a cap of 3), in its own git worktree and tab. Agents can't push, merge, rebase, switch branches or remove files recursively; you merge. A task whose agent has been idle for 2 minutes, blocked for 10 or has stopped moves to review with a comment.
+- Mission Control has two views, Agents and Factory (pill on the right, or f). Factory is the factory's board: Queue, Working, Review, Needs you, with its switch and settings; it stays live while the factory is off. The space filters move inside the Agents panel; worker cards show their task's #id.
+- The Factory settings look like System Settings: grouped rows, pop-up menus, a segmented program choice and a stepper for the cap.
 
 ## [0.2.1] – 2026-12-04
 

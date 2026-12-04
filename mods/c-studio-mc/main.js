@@ -3,10 +3,17 @@
 // terminals step aside and the window glass shows behind the cards.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, agents, panes, run, theme, shared, setShared, window, layoutOptions, settings, hc } from "herdr";
+import { spaces, agents, panes, run, theme, shared, setShared, window, layoutOptions, settings, hc, openOverlay, nextCommand } from "herdr";
 import { parsePrompt, keysFor } from "./prompt.js";
 
 const SCOPE = "c-studio-mc.space";
+// The Factory (mods/c-studio-factory) runs its workers as agents; Mission Control is where it is watched.
+const FACTORY = "c-studio-factory";
+const FACTORY_SESSIONS = "c-studio-factory.sessions";
+const FACTORY_STATUS = "c-studio-factory.status";
+const VIEW = "c-studio-mc.view";
+// While the Factory view is on screen the factory keeps its board fresh, even when it is off.
+const WATCHING = "c-studio-mc.watching";
 const OUT = 180;
 // Settings › Look › Transparency (c-studio's option; read from settings.json outside that layout).
 const LEVEL = { high: ["canvas", "studio-glass"], medium: ["canvas-medium", "glass-medium"], low: ["canvas-low", "glass-low"], off: ["chrome", "surface"] };
@@ -69,6 +76,16 @@ export default class MissionControl extends View {
     this.seen = null;
     this.fresh = new Set();
     cx.timer.every(40, (c) => { if (this.fresh.size) { this.fresh.clear(); c.notify(); } });
+    const watch = () => { if (shared(VIEW) === "factory" && !this.leaving) setShared(WATCHING, Date.now()); };
+    watch();
+    cx.timer.every(5000, watch);
+    // c-studio-mc.factory / c-studio-mc.agents pick the view (for keys and scripts).
+    cx.spawn(async (c) => {
+      for (;;) {
+        const cmd = await nextCommand();
+        if (cmd === "factory" || cmd === "agents") { setShared(VIEW, cmd); watch(); c.notify(); }
+      }
+    });
   }
 
   // The question on screen of each agent that needs you (its menu may draw a moment after the state).
@@ -139,6 +156,12 @@ export default class MissionControl extends View {
     const sel = ordered[this.at];
     const fg = t.foreground;
     const byPane = new Map(panes().map((p) => [p.pane, p]));
+    const store = shared(FACTORY) ?? {};
+    const fs = shared(FACTORY_STATUS);
+    const project = store.spaces?.[store.space]?.project ?? null;
+    const view = shared(VIEW) === "factory" ? "factory" : "agents";
+    const jobs = new Map((shared(FACTORY_SESSIONS) ?? []).map((x) => [x.terminal, x]));
+    const job = (a) => jobs.get(a.address) ?? null;
     const w = window();
     // Full window: clear the traffic lights.
     const lights = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen ? 96 : 22;
@@ -176,6 +199,8 @@ export default class MissionControl extends View {
           .child(h_flex().gap(9).items_center()
             .child(icon(a.program, 17, on ? fg : t.muted))
             .child(div().flex_1().truncate().text_size(14).font_medium().when(on, (d) => d.font_semibold()).text_color(on ? fg : t.muted).child(name))
+            .when(Boolean(job(a)), (el) => el.child(div().flex_none().h(18).px(6).flex().items_center().rounded(5).bg(fg + "14")
+              .text_size(11).font_medium().text_color(on ? fg : t.muted).child(`#${job(a).id}`)))
             .child(div().flex_none().text_size(11.5).text_color(t.dim).child(ago(a.since))))
           .child(h_flex().gap(8).items_center().text_size(11.5).text_color(t.muted)
             .child(div().flex_1().truncate().child(where(a)))
@@ -208,20 +233,93 @@ export default class MissionControl extends View {
         .when(!folded, (el) => el.child(h_flex().flex_wrap().items_start().gap(12).children(mine.map(card))));
     };
 
+    // The Factory view: the project's tasks as a board, beside the factory's switch and settings.
+    const settingsBtn = (id) => div().id(id).size(28).flex_none().rounded(14).flex().items_center().justify_center().cursor_pointer()
+      .text_color(t.muted).hover((h) => h.bg(fg + "14").text_color(fg))
+      .on_mouse_down("left", stop).on_click(() => openOverlay({ mod: FACTORY, kind: "dialog", width: 460, height: 440 }))
+      .tooltip("Factory settings")
+      .child(svg("mods/workspace-chrome/settings.svg").size(15));
+    const taskCard = (id, q, note, noteColor, onClick, lead) => v_flex().id(id).w_full().flex_none().px(12).py(10).gap(5).rounded(12)
+      .bg("#00000018").border(1).border_color(fg + "14")
+      .when(Boolean(onClick), (d) => d.cursor_pointer().hover((h) => h.bg(fg + "14")).on_mouse_down("left", stop).on_click((_e, cx) => onClick(cx)))
+      .child(h_flex().gap(8).items_center()
+        .when(Boolean(lead), (el) => el.child(lead))
+        .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().text_color(fg).child(q.title ?? q.ref))
+        .child(div().flex_none().text_size(11.5).font_medium().text_color(t.dim).child(`#${q.id}`)))
+      .when(Boolean(note), (el) => el.child(div().truncate().text_size(11.5).text_color(noteColor ?? t.muted).child(note)));
+    const column = (key, label, dot, cards, empty) => v_flex().id(`mc-col-${key}`).flex_1().min_w(0).gap(10)
+      .child(h_flex().gap(8).items_center()
+        .child(dot)
+        .child(div().text_size(12).font_semibold().text_color(fg).child(label.toUpperCase()))
+        .child(div().text_size(12).font_semibold().text_color(t.muted).child(String(cards.length))))
+      .child(v_flex().gap(8).children(cards.length ? cards : [div().text_size(12).text_color(t.dim).child(empty)]));
+    const factoryView = () => {
+      if (!store.space) {
+        return v_flex().flex_1().items_center().justify_center().gap(10)
+          .child(div().text_size(15).font_semibold().text_color(fg).child("The factory isn't set up"))
+          .child(div().text_size(13).text_color(t.muted).child("Pick a space, a Kanzo project and an agent program."))
+          .child(div().id("mc-factory-setup").mt(6).h(30).px(14).flex().items_center().rounded(8).cursor_pointer()
+            .text_size(13).font_medium().bg(t.accent).text_color(t.accent_foreground).hover((h) => h.opacity(0.85))
+            .on_mouse_down("left", stop).on_click(() => openOverlay({ mod: FACTORY, kind: "dialog", width: 460, height: 440 }))
+            .child("Set up…"));
+      }
+      const on = Boolean(store.on);
+      const spaceName = spaces().find((x) => x.id === store.space)?.name;
+      const line = !on ? "Off" : `${fs?.running ?? 0} of ${fs?.cap ?? 0} agents`;
+      const sw = div().id("mc-factory-switch").w(34).h(20).p(2).flex_none().flex().items_center().rounded(10).cursor_pointer()
+        .bg(on ? t.accent : fg + "26").when(on, (d) => d.justify_end())
+        .on_mouse_down("left", stop).on_click((_e, cx) => { setShared(FACTORY, { ...store, on: !on }); cx.notify(); })
+        .child(div().size(16).rounded(8).bg("#ffffff"));
+      const doing = new Map((fs?.doing ?? []).map((q) => [q.ref, q]));
+      const agentOf = new Map(agents().map((a) => [a.address, a]));
+      const sessions = shared(FACTORY_SESSIONS) ?? [];
+      const working = sessions.map((x) => {
+        const a = agentOf.get(x.terminal);
+        const q = doing.get(x.ref) ?? { ref: x.ref, id: x.id, title: null };
+        const st = a?.status ?? "working";
+        return taskCard(`mc-w-${x.ref}`, q, `${x.branch}${a ? ` · ${ago(a.since)}` : " · starting"}`, null,
+          a ? (cx) => this.go(a, cx) : null, mark(st, 7));
+      });
+      const ring = (color) => div().size(8).rounded(4).flex_none().border(1.5).border_color(color);
+      const waitsOn = (q) => `waits on ${q.waiting.map((w) => `#${w}`).join(", ")}`;
+      return v_flex().flex_1().min_h(0)
+        .child(h_flex().id("mc-factory").h(48).flex_none().px(20).gap(10).items_center().border_b(1).border_color(fg + "14")
+          .child(div().text_size(13).font_semibold().text_color(fg).child(project ?? "No project"))
+          .child(div().text_size(12.5).text_color(t.muted).child(spaceName && spaceName !== project ? `${spaceName} · ${line}` : line))
+          .when(Boolean(fs?.error), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.blocked).child(fs.error)))
+          .when(!fs?.error, (el) => el.child(div().flex_1()))
+          .child(settingsBtn("mc-factory-settings"))
+          .child(sw))
+        .child(h_flex().id("mc-board").flex_1().min_h(0).overflow_y_scroll().px(20).py(18).gap(16).items_start()
+          .child(column("queue", "Queue", ring(t.muted),
+            (fs?.queue ?? []).map((q) => taskCard(`mc-q-${q.ref}`, q, q.waiting.length ? waitsOn(q) : "next", q.waiting.length ? t.dim : t.muted)),
+            "Nothing to take"))
+          .child(column("working", "Working", mark("working", 8), working, "No workers"))
+          .child(column("review", "Review", div().size(8).rounded(4).flex_none().bg(t.done ?? t.accent),
+            (fs?.reviews ?? []).map((q) => taskCard(`mc-r-${q.ref}`, q, "ready to review", t.muted)), "Nothing to review"))
+          .child(column("needs", "Needs you", div().size(8).rounded(4).flex_none().bg(t.blocked),
+            (fs?.needs ?? []).map((q) => taskCard(`mc-n-${q.ref}`, q, q.escalated ? "escalated" : "for you", q.escalated ? t.blocked : t.muted)), "All clear")));
+    };
+
+    // Space filters: a quiet row at the top of the Agents panel, like the Factory header.
     const chip = (s) => {
       const on = (s?.id ?? null) === scope;
-      return h_flex().id(`mc-f-${s?.id ?? "all"}`).h(38).px(16).items_center().rounded(19).flex_none().cursor_pointer().text_size(14)
-        .text_color(on ? fg : t.muted).bg(glass(t, on ? 0.65 : 0.6))
-        .when(on, (d) => d.font_medium())
-        .hover((h) => h.bg(glass(t, 0.65)).text_color(fg))
+      return h_flex().id(`mc-f-${s?.id ?? "all"}`).h(28).px(12).items_center().rounded(14).flex_none().cursor_pointer().text_size(12.5)
+        .text_color(on ? fg : t.muted).when(on, (d) => d.font_medium().bg(fg + "1A"))
+        .hover((h) => h.text_color(fg).bg(fg + (on ? "1A" : "0F")))
         .on_mouse_down("left", stop).on_click((_e, cx) => { setShared(SCOPE, s?.id ?? null); this.at = 0; cx.notify(); })
         .child(s ? s.name : "All");
     };
+    const filters = () => h_flex().id("mc-filters").h(48).flex_none().px(14).gap(2).items_center().border_b(1).border_color(fg + "14")
+      .opacity(this.shown ? 1 : 0).transition("opacity", fade)
+      .child(chip(null)).children(all.map(chip));
 
     return v_flex().id("c-studio-mc").track_focus(this.handle).size_full().bg(level(t).canvas)
       .on_key_down((e, cx) => {
         const k = e.key, n = Math.max(1, ordered.length);
         if (k === "escape" || (k === "." && e.modifiers.platform)) return this.close(cx);
+        if (k === "f" && !e.modifiers.platform && !e.modifiers.control) { setShared(VIEW, view === "factory" ? "agents" : "factory"); watch(); cx.stop_propagation(); return cx.notify(); }
+        if (view === "factory") return;
         if (k === "enter") return this.go(sel, cx);
         if (k === "tab") {
           const ids = [null, ...all.map((s) => s.id)];
@@ -241,18 +339,29 @@ export default class MissionControl extends View {
         .child(div().id("mc-title").text_size(16).font_semibold().text_color(fg).cursor_pointer().hover((h) => h.opacity(0.85))
           .on_mouse_down("left", stop).on_click((_e, cx) => this.close(cx)).child("Mission Control"))
         .child(div().flex_1())
-        .child(h_flex().gap(4).items_center().child(chip(null)).children(all.map(chip)))
+        // Agents | Factory: the same window, two views.
+        .child(h_flex().id("mc-views").h(38).p(3).gap(2).rounded(19).flex_none().items_center().bg(glass(t, 0.6))
+          .children([["agents", "Agents"], ["factory", "Factory"]].map(([v, label]) => h_flex().id(`mc-v-${v}`).h_full().px(14).items_center().rounded(16)
+            .text_size(14).text_color(view === v ? fg : t.muted)
+            .when(view === v, (d) => d.font_medium().bg(glass(t, 0.65)))
+            .when(view !== v, (d) => d.cursor_pointer().hover((h) => h.text_color(fg))
+              .on_mouse_down("left", stop).on_click((_e, cx) => { setShared(VIEW, v); watch(); cx.notify(); }))
+            .child(label)
+            .when(v === "factory" && Boolean(store.on), (el) => el.child(div().ml(7).size(6).rounded(3).bg(fs?.error ? t.blocked : t.accent))))))
         .child(div().id("mc-x").size(38).flex_none().rounded(19).flex().items_center().justify_center().cursor_pointer()
           .bg(glass(t, 0.6)).text_color(t.muted).hover((h) => h.bg(glass(t, 0.65)).text_color(fg))
           .on_mouse_down("left", stop).on_click((_e, cx) => this.close(cx)).child(svg("mods/workspace-chrome/x.svg").size(15))))
       // The dark panel, like the spaces dock.
       .child(v_flex().id("mc-panel").flex_1().min_h(0).mt(10).mx(12).mb(12).rounded(16).bg(level(t).glass)
-        .child(v_flex().id("mc-body").flex_1().min_h(0).overflow_y_scroll().px(20).py(18).gap(24)
+        .when(view === "factory", (el) => el.child(v_flex().flex_1().min_h(0).opacity(this.shown ? 1 : 0).transition("opacity", fade).child(factoryView())))
+        .when(view === "agents", (el) => el.child(filters()).child(v_flex().id("mc-body").flex_1().min_h(0).overflow_y_scroll().px(20).py(18).gap(24)
           .opacity(this.shown ? 1 : 0).transition("opacity", fade)
           .children([...COLUMNS, ["idle", "Idle"]].map(section).filter(Boolean))
-          .when(!list.length, (el) => el.child(div().text_color(t.muted).child("Nessun agente"))))
+          .when(!list.length, (el) => el.child(div().text_color(t.muted).child("Nessun agente")))))
         .child(h_flex().h(36).flex_none().px(20).items_center().gap(16).text_size(11.5).text_color(t.muted).border_t(1).border_color(fg + "14")
           .opacity(this.shown ? 1 : 0).transition("opacity", fade)
-          .child("↩ go").child("1–9 answer").child("arrows choose").child("tab space").child("i idle").child("esc close")));
+          .when(view === "agents", (el) => el.child("↩ go").child("1–9 answer").child("arrows choose").child("tab space").child("i idle").child("f factory"))
+          .when(view === "factory", (el) => el.child("click a worker to go").child("f agents"))
+          .child("esc close")));
   }
 }

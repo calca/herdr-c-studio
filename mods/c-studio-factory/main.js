@@ -1,7 +1,7 @@
 // The Factory engine. As a pane it is an invisible host holding the lease; opened as a
-// dialog it is where the Factory is configured, started and stopped.
-import { View, div } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
+// dialog it is the Factory's settings (Mission Control is where it is watched).
+import { View, div, svg } from "gpui-kit";
+import { v_flex, h_flex, InputState, Input, Popup } from "gpui-base";
 import { shared, setShared, props, spaces, panes, agents, theme, closeOverlay, openOverlay, exec, readTextFile, writeTextFile, home, appHome, nextCommand } from "herdr";
 import { canLead } from "./lease.js";
 import { resolveUrl, createKanzo } from "./kanzo.js";
@@ -14,6 +14,8 @@ const LEASE = "c-studio-factory.lease";
 const STORE = "c-studio-factory";
 const SESSIONS = "c-studio-factory.sessions";
 const STATUS = "c-studio-factory.status";
+const WATCHING = "c-studio-mc.watching";
+const WATCH_MS = 12000;
 
 const TICK_MS = 5000;
 const doCmd = async (name, args) => parseDo(await exec("herdr-app", ["do", name, JSON.stringify(args)]));
@@ -65,11 +67,12 @@ export default class StudioFactory extends View {
     });
   }
 
-  // Only an engine with work (factory on, sessions, a stop request) holds the lease, so an idle
-  // factory writes nothing.
+  // Only an engine with work (factory on, sessions, a stop request, Mission Control's Factory view
+  // on screen) holds the lease, so an idle factory writes nothing.
   lead(now) {
     const store = readStore();
-    const wanted = store.on || (shared(SESSIONS) ?? []).length > 0 || stopPending(store);
+    const watched = Boolean(store.space) && now - (shared(WATCHING) ?? 0) < WATCH_MS;
+    const wanted = store.on || watched || (shared(SESSIONS) ?? []).length > 0 || stopPending(store);
     if (!wanted) {
       this.leading = false;
       this.leaderSince = null;
@@ -250,6 +253,8 @@ export default class StudioFactory extends View {
 
   initDialog(cx) {
     this.projects = null; // null while loading, [] when Kanzo is out of reach
+    this.menu = null; // the open popup menu: "space" or "project"
+    this.modelsOpen = false;
     this.models = {};
     const store = readStore();
     if (!store.space || !spaces().some((s) => s.id === store.space)) {
@@ -257,7 +262,7 @@ export default class StudioFactory extends View {
       if (first && !store.on) writeStore({ space: first.id });
     }
     for (const key of ["worker", "reviewer", "lead"]) {
-      const input = InputState.new({ placeholder: key === "worker" ? "Worker model (optional)" : `${key[0].toUpperCase()}${key.slice(1)} model (optional)` });
+      const input = InputState.new({ placeholder: "Default" });
       input.on("change", (_e, c) => this.setConfig({ models: { [key]: input.value() } }, c, false));
       this.models[key] = { input, for: null };
     }
@@ -320,6 +325,7 @@ export default class StudioFactory extends View {
   render(cx) {
     if (!props()?.overlay) return div();
     const t = theme();
+    const fg = t.foreground;
     const store = readStore();
     const list = spaces().filter(mine);
     const space = store.space && list.some((s) => s.id === store.space) ? store.space : null;
@@ -327,48 +333,112 @@ export default class StudioFactory extends View {
     const programs = this.programs();
     const ready = readiness(store, list.map((s) => s.id), programs.map((p) => p.key));
     const sessions = shared(SESSIONS) ?? [];
+    const locked = Boolean(store.on);
+    const line = fg + "12";
 
     // Each space shows its own remembered model names.
     for (const [key, m] of Object.entries(this.models)) {
       if (m.for !== space) { m.input.set_value(c.models[key] ?? ""); m.for = space; }
     }
 
-    const chip = (id, label, on, action) => div().id(id).h(26).px(10).flex().items_center().rounded(7).cursor_pointer()
-      .text_size(12.5).bg(on ? t.accent : t.foreground + "0d").text_color(on ? t.accent_foreground : t.foreground)
-      .hover((s) => s.opacity(0.85)).on_click(action).child(label);
-    const row = (label, ...kids) => v_flex().gap(5)
-      .child(div().text_size(11.5).font_medium().text_color(t.muted).child(label))
-      .child(h_flex().gap(6).flex_wrap().items_center().children(kids));
-    const button = (id, label, primary, action, off) => div().id(id).h(30).px(14).flex().items_center().rounded(8)
-      .text_size(13).font_medium().bg(primary ? t.accent : t.raised).text_color(primary ? t.accent_foreground : t.foreground)
-      .when(off, (d) => d.opacity(0.4)).when(!off, (d) => d.cursor_pointer().hover((s) => s.opacity(0.85)).on_click(action))
-      .child(label);
-    const none = (text) => div().text_size(12.5).text_color(t.dim).child(text);
+    // System Settings: one grouped list, label on the left, the control on the right.
+    const row = (id, label, control, last) => h_flex().id(id).h(42).px(14).gap(12).items_center()
+      .when(!last, (d) => d.border_b(1).border_color(line))
+      .child(div().flex_1().text_size(13).text_color(fg).child(label))
+      .child(control);
+    const group = (id, ...rows) => v_flex().id(id).rounded(10).bg(fg + "0a").border(1).border_color(line).children(rows)
+      .when(locked, (d) => d.opacity(0.5));
+    const quiet = (text) => div().text_size(12.5).text_color(t.dim).child(text);
 
-    return v_flex().id("c-studio-factory").size_full().p(20).gap(12).bg(t.popover.slice(0, 7) + "eb")
-      .on_key_down((e, kcx) => { if (e.key === "escape") { this.close(); kcx.stop_propagation(); } })
-      .child(h_flex().items_center().gap(8)
-        .child(div().text_size(15).font_semibold().text_color(t.foreground).child("Factory"))
-        .child(div().text_size(12).text_color(store.on ? t.accent : t.dim).child(store.on ? "Running" : "Off")))
-      .child(v_flex().id("factory-form").flex_1().min_h(0).overflow_y_scroll().gap(12)
-        .child(row("Space", ...(list.length ? list.map((s) => chip(`sp-${s.id}`, s.name, s.id === space, () => !store.on && this.pickSpace(s.id, cx))) : [none("No spaces on this machine")])))
-        .child(row("Kanzo project", ...(this.projects === null ? [none("Loading…")]
-          : this.projects.length ? this.projects.map((p) => chip(`pr-${p.id}`, p.name, p.id === c.project, () => space && this.setConfig({ project: p.id }, cx)))
-          : [none("Kanzo isn't reachable")])))
-        .child(row("Agent program", ...(programs.length ? programs.map((p) => chip(`pg-${p.key}`, p.name, p.key === c.program, () => space && this.setConfig({ program: p.key }, cx)))
-          : [none("Neither copilot nor claude is installed")])))
-        .child(row("Agents at once",
-          chip("cap-down", "−", false, () => space && c.cap > 1 && this.setConfig({ cap: c.cap - 1 }, cx)),
-          div().w(24).flex().justify_center().text_size(13).text_color(t.foreground).child(String(c.cap)),
-          chip("cap-up", "+", false, () => space && c.cap < 6 && this.setConfig({ cap: c.cap + 1 }, cx))))
-        .child(v_flex().gap(5)
-          .child(div().text_size(11.5).font_medium().text_color(t.muted).child("Models"))
-          .children(Object.entries(this.models).map(([key, m]) => Input.new(m.input).w_full().text_size(12.5)))))
-      .when(!!shared(STATUS)?.error, (el) => el.child(div().text_size(12).text_color(t.accent).child(shared(STATUS).error)))
-      .when(!ready.ok, (el) => el.child(div().text_size(12).text_color(t.dim).child(ready.why)))
-      .child(h_flex().gap(8).items_center().justify_end()
-        .child(button("stop-now", "Stop now…", false, () => this.askStopNow(), !store.on && !sessions.length))
-        .child(store.on ? button("stop", "Stop factory", false, () => { writeStore({ on: false }); cx.notify(); })
-          : button("start", "Start factory", true, () => this.start(cx), !ready.ok)));
+    // A pop-up button: the value and a chevron; the list opens under it.
+    const menu = (id, value, options, pick) => {
+      const open = this.menu === id && !locked;
+      const trigger = h_flex().id(`${id}-btn`).h(26).pl(10).pr(7).gap(6).items_center().rounded(7).cursor_pointer()
+        .bg(open ? fg + "1f" : fg + "12").hover((h) => h.bg(fg + "1f"))
+        .when(!locked, (d) => d.on_click((_e, c2) => { this.menu = open ? null : id; c2.notify(); }))
+        .child(div().max_w(200).truncate().text_size(12.5).text_color(value ? fg : t.dim).child(value ?? "Choose…"))
+        .child(svg("mods/workspace-chrome/chevron-down.svg").size(12).flex_none().text_color(t.muted));
+      return Popup.new(`${id}-pop`, trigger).anchor("top_right")
+        .when(open, (el) => el.content(v_flex().id(`${id}-list`).min_w(200).max_h(220).overflow_y_scroll().p(5).rounded(9)
+          .bg(t.popover.slice(0, 7)).border(1).border_color(fg + "1a").shadow_lg()
+          .children(options.map((o) => h_flex().id(`${id}-${o.id}`).h(28).px(9).gap(8).items_center().rounded(6).cursor_pointer()
+            .hover((h) => h.bg(t.accent).text_color(t.accent_foreground)).text_color(fg).text_size(12.5)
+            .on_click((_e, c2) => { this.menu = null; pick(o.id, c2); })
+            .child(div().w(12).flex_none().child(o.on ? svg("mods/workspace-chrome/check.svg").size(12) : div()))
+            .child(div().flex_1().truncate().child(o.name))))));
+    };
+
+    // A segmented control (one choice of a few).
+    const segments = (id, options, pick) => h_flex().id(id).h(26).p(2).gap(2).rounded(7).bg(fg + "12")
+      .children(options.map((o) => div().id(`${id}-${o.id}`).h_full().px(12).flex().items_center().rounded(5).text_size(12.5)
+        .when(o.on, (d) => d.bg(t.raised).font_medium().text_color(fg).shadow_sm())
+        .when(!o.on, (d) => d.text_color(t.muted))
+        .when(!locked && !o.on, (d) => d.cursor_pointer().hover((h) => h.text_color(fg)).on_click((_e, c2) => pick(o.id, c2)))
+        .child(o.name)));
+
+    // A stepper: − n +.
+    const stepBtn = (id, icon, ok, action) => div().id(id).w(26).h_full().flex().items_center().justify_center()
+      .text_color(ok ? fg : t.dim).when(ok && !locked, (d) => d.cursor_pointer().hover((h) => h.bg(fg + "14")).on_click(action))
+      .child(svg(`mods/workspace-chrome/${icon}.svg`).size(12));
+    const stepper = h_flex().id("cap").h(26).rounded(7).bg(fg + "12").overflow_hidden().items_center()
+      .child(stepBtn("cap-down", "minus", c.cap > 1, () => space && this.setConfig({ cap: c.cap - 1 }, cx)))
+      .child(div().w(26).flex().justify_center().text_size(12.5).font_medium().text_color(fg).child(String(c.cap)))
+      .child(stepBtn("cap-up", "plus", c.cap < 6, () => space && this.setConfig({ cap: c.cap + 1 }, cx)));
+
+    const sw = div().id("factory-switch").w(34).h(20).p(2).flex_none().flex().items_center().rounded(10)
+      .bg(store.on ? t.accent : fg + "26").when(store.on, (d) => d.justify_end())
+      .when(store.on || ready.ok, (d) => d.cursor_pointer().on_click(() => (store.on ? (writeStore({ on: false }), cx.notify()) : this.start(cx))))
+      .when(!store.on && !ready.ok, (d) => d.opacity(0.5))
+      .child(div().size(16).rounded(8).bg("#ffffff").shadow_sm());
+
+    const button = (id, label, primary, action) => div().id(id).h(28).px(14).flex().items_center().rounded(7).cursor_pointer()
+      .text_size(13).font_medium().bg(primary ? t.accent : t.raised).text_color(primary ? t.accent_foreground : fg)
+      .hover((s) => s.opacity(0.85)).on_click(action).child(label);
+
+    const projectName = (this.projects ?? []).find((p) => p.id === c.project)?.name ?? c.project;
+    const projectControl = this.projects === null ? quiet("Loading…")
+      : this.projects.length ? menu("project", projectName, this.projects.map((p) => ({ ...p, on: p.id === c.project })), (id, c2) => space && this.setConfig({ project: id }, c2))
+      : quiet("Kanzo isn't reachable");
+    const spaceControl = list.length ? menu("space", list.find((s) => s.id === space)?.name ?? null, list.map((s) => ({ id: s.id, name: s.name, on: s.id === space })), (id, c2) => this.pickSpace(id, c2))
+      : quiet("No spaces on this machine");
+    const programControl = programs.length ? segments("program", programs.map((p) => ({ id: p.key, name: p.name, on: p.key === c.program })), (id, c2) => space && this.setConfig({ program: id }, c2))
+      : quiet("Install copilot or claude");
+
+    const error = shared(STATUS)?.error ?? null;
+    const note = error ? div().flex_1().min_w(0).text_size(12).text_color(t.blocked).child(error)
+      : !store.on && !ready.ok ? div().flex_1().min_w(0).text_size(12).text_color(t.muted).child(ready.why)
+      : locked ? div().flex_1().min_w(0).text_size(12).text_color(t.muted).child("Turn the factory off to change its settings.")
+      : div().flex_1();
+
+    return v_flex().id("c-studio-factory").size_full().p(20).gap(14).bg(t.popover.slice(0, 7) + "eb")
+      .on_key_down((e, kcx) => {
+        if (e.key !== "escape" && e.key !== "enter") return;
+        if (e.key === "escape" && this.menu) { this.menu = null; kcx.notify(); } else this.close();
+        kcx.stop_propagation();
+      })
+      .child(h_flex().gap(12).items_start()
+        .child(v_flex().flex_1().min_w(0).gap(3)
+          .child(div().text_size(15).font_semibold().text_color(fg).child("Factory"))
+          .child(div().w_full().text_size(12.5).text_color(t.muted).child("Agents take the project's tasks, each in its own worktree.")))
+        .child(div().flex_none().pt(2).child(sw)))
+      .child(v_flex().id("factory-form").flex_1().min_h(0).overflow_y_scroll().gap(14)
+        .child(group("g-main",
+          row("r-space", "Space", spaceControl),
+          row("r-project", "Kanzo project", projectControl),
+          row("r-program", "Agent program", programControl),
+          row("r-cap", "Agents at once", stepper, true)))
+        .child(v_flex().gap(6)
+          .child(h_flex().id("models-toggle").gap(5).items_center().cursor_pointer()
+            .on_click(() => { this.modelsOpen = !this.modelsOpen; cx.notify(); })
+            .child(svg(`mods/workspace-chrome/chevron-${this.modelsOpen ? "down" : "right"}.svg`).size(11).text_color(t.muted))
+            .child(div().text_size(12).font_medium().text_color(t.muted).child("Models")))
+          .when(this.modelsOpen, (el) => el.child(group("g-models",
+            ...Object.entries(this.models).map(([key, m], i, all) => row(`r-m-${key}`, key[0].toUpperCase() + key.slice(1),
+              div().w(190).child(Input.new(m.input).w_full().text_size(12.5)), i === all.length - 1)))))))
+      .child(h_flex().gap(10).items_center()
+        .child(note)
+        .when(sessions.length > 0, (el) => el.child(div().id("stop-now").h(28).px(10).flex().items_center().rounded(7).cursor_pointer()
+          .text_size(13).text_color(t.blocked).hover((h) => h.bg(t.blocked + "1a")).on_click(() => this.askStopNow()).child("Stop now…")))
+        .child(button("done", "Done", true, () => this.close())));
   }
 }

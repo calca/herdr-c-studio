@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agentMap, escalationComment, buildSession, parseDo, findTab, buildStatus, worktreeRoot, withoutSession } from "../engine.js";
+import { agentMap, escalationComment, buildSession, parseDo, findTab, buildStatus, boardOf, worktreeRoot, withoutSession } from "../engine.js";
 
 const s = { ref: "p#1", branch: "factory/p-1", worktree: "/w/p/factory-p-1" };
 
@@ -27,8 +27,21 @@ test("findTab", () => {
   assert.equal(findTab([], "t1"), null);
 });
 test("buildStatus counts reviews and sessions", () => {
-  assert.deepEqual(buildStatus({ on: true, sessions: [s], cap: 2, tasks: [{ status: "review" }, { status: "todo" }], error: undefined }), { on: true, running: 1, cap: 2, review: 1, error: null });
+  assert.deepEqual(buildStatus({ on: true, sessions: [s], cap: 2, tasks: [{ ref: "p#2", id: 2, title: "T", status: "review", human: false, escalated: false, tags: [], waiting: [], priority: 2, position: 0 }], error: undefined }), { on: true, running: 1, cap: 2, review: 1, error: null, queue: [], reviews: [{ ref: "p#2", id: 2, title: "T", human: false, escalated: false, waiting: [] }], needs: [], doing: [] });
   assert.equal(buildStatus({ on: false, sessions: [], cap: 3, tasks: null }).review, 0);
+});
+test("boardOf splits the project into queue, review and needs-you", () => {
+  const t = (id, more) => ({ id, ref: `p#${id}`, title: `T${id}`, status: "todo", human: false, escalated: false, waiting: [], tags: [], priority: 2, position: id, ...more });
+  const tasks = [t(1), t(2, { waiting: [1] }), t(3, { priority: 1 }), t(4, { human: true }), t(5, { tags: ["goal"] }), t(6, { status: "doing" }), t(7),
+    t(8, { status: "review" }), t(9, { status: "review", escalated: true }), t(10, { status: "done", escalated: true }), t(11, { human: true, waiting: [1] })];
+  const b = boardOf(tasks, [{ ref: "p#7" }]);
+  assert.deepEqual(b.queue.map((q) => q.ref), ["p#3", "p#1", "p#2"]);
+  assert.deepEqual(b.reviews.map((q) => q.ref), ["p#8"]);
+  assert.deepEqual(b.needs.map((q) => q.ref), ["p#9", "p#4"]);
+  assert.deepEqual(b.doing.map((q) => q.ref), ["p#6"]);
+  assert.deepEqual(b.queue[2], { ref: "p#2", id: 2, title: "T2", human: false, escalated: false, waiting: [1] });
+  assert.equal(boardOf(Array.from({ length: 12 }, (_, i) => t(i + 1)), []).queue.length, 8);
+  assert.deepEqual(boardOf(null, []), { queue: [], reviews: [], needs: [], doing: [] });
 });
 test("worktreeRoot", () => {
   assert.equal(worktreeRoot(null, "/Users/a"), "/Users/a/.herdr/worktrees");

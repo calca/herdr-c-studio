@@ -227,7 +227,7 @@ export default class WorkspaceStatus extends View {
         () => openOverlay({ mod: "c-studio-update", kind: "dialog", width: 520, height: 440 })).tooltip("What's new")
         .child(div().size(6).rounded(3).bg(t.accent)).child(div().text_color(t.accent).child(`C-Studio ${update.latest}`))))
       .when(Boolean(fac?.on || facErr || facSpace), el => el.child(click(h_flex().gap(6).items_center(), "status-factory",
-        () => openOverlay({ mod: "c-studio-factory", kind: "dialog", width: 460, height: 420 })).tooltip(facErr ?? "Factory")
+        () => { setShared("c-studio-mc.view", "factory"); run("layout.switch", { name: "c-studio-mc" }); }).tooltip(facErr ?? "Factory in Mission Control")
         .when(Boolean(fac?.on || facErr), (d) => d.child(div().size(6).rounded(3).bg(facColor)))
         .child(div().text_color(facColor).child(facText))))
       .when(working > 0, el => el.child(pill("status-working", t.working, `${working} working`, (a) => a.status === "working")))

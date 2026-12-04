@@ -31,7 +31,27 @@ export function parseDo(result) {
 export const findTab = (panes, terminal) => panes.find((p) => p.terminal === terminal)?.tab ?? null;
 
 export function buildStatus({ on, sessions, cap, tasks, error }) {
-  return { on: !!on, running: sessions.length, cap, review: (tasks ?? []).filter((t) => t.status === "review").length, error: error ?? null };
+  return { on: !!on, running: sessions.length, cap, review: (tasks ?? []).filter((t) => t.status === "review").length, error: error ?? null, ...boardOf(tasks, sessions) };
+}
+
+// Mission Control's Factory board. Queue: the todo tasks a worker can take, ready ones first.
+// Review: finished work waiting for a person. Needs you: escalated tasks and the ready ones for a person.
+const COLUMN_MAX = 8;
+const card = (t) => ({ ref: t.ref, id: t.id, title: t.title, human: t.human, escalated: t.escalated, waiting: t.waiting });
+const order = (a, b) => a.priority - b.priority || a.position - b.position;
+export function boardOf(tasks, sessions) {
+  const taken = new Set((sessions ?? []).map((s) => s.ref));
+  const all = (tasks ?? []).filter((t) => !t.tags.includes("goal"));
+  const queue = all.filter((t) => t.status === "todo" && !t.human && !taken.has(t.ref))
+    .sort((a, b) => (a.waiting.length > 0) - (b.waiting.length > 0) || order(a, b));
+  const reviews = all.filter((t) => t.status === "review" && !t.escalated).sort(order);
+  const needs = [
+    ...all.filter((t) => t.escalated && t.status !== "done").sort(order),
+    ...all.filter((t) => t.human && !t.escalated && t.status === "todo" && t.waiting.length === 0).sort(order),
+  ];
+  // Doing: titles for the Working column's cards.
+  const doing = all.filter((t) => t.status === "doing" && !t.escalated);
+  return { queue: queue.slice(0, COLUMN_MAX).map(card), reviews: reviews.slice(0, COLUMN_MAX).map(card), needs: needs.slice(0, COLUMN_MAX).map(card), doing: doing.map(card) };
 }
 
 export function worktreeRoot(settingsText, userHome) {
