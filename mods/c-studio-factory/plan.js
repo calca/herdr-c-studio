@@ -15,7 +15,7 @@ const aged = (a, now, ms) => a.since != null && now - a.since >= ms;
 
 function look(s, task, agent, now) {
   if (!task || task.status !== "doing") {
-    if (!agent) return [{ kind: "forget", session: s }];
+    if (!agent) return [{ kind: "close", session: s }, { kind: "forget", session: s }];
     return agent.status === "working" ? [] : [{ kind: "close", session: s }];
   }
   if (!agent) return [{ kind: "escalate", session: s, reason: "stopped" }];
@@ -31,7 +31,7 @@ export function plan({ on, cap, tasks, sessions, agents, skip, now }) {
   for (const s of sessions) {
     const task = byRef.get(s.ref);
     const agent = agentOf(agents, s.terminal);
-    if (task?.status === "doing" && agent) live++;
+    if (agent) live++;
     actions.push(...look(s, task, agent, now));
   }
   if (!on || tasks === null) return actions;

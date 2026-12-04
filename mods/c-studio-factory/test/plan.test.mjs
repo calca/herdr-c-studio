@@ -65,7 +65,7 @@ test("a task moved out of doing closes its tab only when the agent stops working
 
 test("a task gone from the board or a lost terminal is forgotten", () => {
   const s = sess(1);
-  assert.deepEqual(plan(state({ on: false, tasks: [], sessions: [s] })), [{ kind: "forget", session: s }]);
+  assert.deepEqual(plan(state({ on: false, tasks: [], sessions: [s] })), [{ kind: "close", session: s }, { kind: "forget", session: s }]);
 });
 
 test("a worker that stopped without finishing goes to you", () => {
@@ -85,4 +85,19 @@ test("a worker whose terminal is gone goes to you", () => {
   const s = sess(1);
   const out = plan(state({ on: false, tasks: [task(1, { status: "doing" })], sessions: [s] }));
   assert.deepEqual(out, [{ kind: "escalate", session: s, reason: "stopped" }]);
+});
+
+test("a session whose task left doing but whose agent is live still occupies a slot", () => {
+  const out = plan(state({
+    cap: 1, tasks: [task(1, { status: "review" }), task(2)], sessions: [sess(1)], agents: { t1: working },
+  }));
+  assert.deepEqual(out, []);
+});
+
+test("an idle or blocked agent with unknown age is not escalated", () => {
+  const s = sess(1);
+  for (const status of ["idle", "done", "blocked"]) {
+    const out = plan(state({ on: false, tasks: [task(1, { status: "doing" })], sessions: [s], agents: { t1: { status, since: null } } }));
+    assert.deepEqual(out, []);
+  }
 });
