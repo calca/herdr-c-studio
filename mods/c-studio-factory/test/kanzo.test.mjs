@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createKanzo } from "../kanzo.js";
+import { createKanzo, curlFetch } from "../kanzo.js";
 
 const ok = (data) => ({ ok: true, status: 200, json: async () => data, text: async () => typeof data === "string" ? data : JSON.stringify(data) });
 const make = (fetch) => createKanzo({ base: "http://k", fetch });
@@ -202,4 +202,52 @@ test("lastComment returns null when there are no comments", async () => {
   const call = sse({ jsonrpc: "2.0", id: 2, result: { content: [{ type: "text", text }], isError: false } });
   const { fetch } = mcpFetch({ call });
   assert.equal(await make(fetch).lastComment("p#8"), null);
+});
+
+function fakeExec(stdout, code = 0) {
+  const seen = [];
+  const exec = async (cmd, argv) => { seen.push({ cmd, argv }); return { code, stdout, stderr: "" }; };
+  return { seen, exec };
+}
+
+test("curlFetch runs curl with method, headers and body, and parses status/headers/body", async () => {
+  const { seen, exec } = fakeExec("HTTP/1.1 200 OK\r\nmcp-session-id: abc\r\ncontent-type: application/json\r\n\r\ndata: hi");
+  const r = await curlFetch(exec)("http://k/mcp", { method: "POST", headers: { "x-a": "1" }, body: '{"a":1}' });
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].cmd, "curl");
+  assert.deepEqual(seen[0].argv, ["-s", "-i", "-X", "POST", "--max-time", "10", "-H", "x-a: 1", "--data-binary", '{"a":1}', "http://k/mcp"]);
+  assert.equal(r.status, 200);
+  assert.equal(r.ok, true);
+  assert.equal(r.headers.get("mcp-session-id"), "abc");
+  assert.equal(r.headers.get("MCP-SESSION-ID"), "abc");
+  assert.equal(r.headers.get("missing"), null);
+  assert.equal(await r.text(), "data: hi");
+});
+
+test("curlFetch skips a 100 Continue preamble", async () => {
+  const { exec } = fakeExec("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 202 Accepted\r\nmcp-session-id: s1\r\n\r\n");
+  const r = await curlFetch(exec)("http://k/mcp", { method: "DELETE" });
+  assert.equal(r.status, 202);
+  assert.equal(r.headers.get("mcp-session-id"), "s1");
+  assert.equal(await r.text(), "");
+});
+
+test("curlFetch defaults to GET and no body argument when init is omitted", async () => {
+  const { seen, exec } = fakeExec("HTTP/1.1 200 OK\r\n\r\nok");
+  await curlFetch(exec)("http://k/api/ping");
+  assert.deepEqual(seen[0].argv, ["-s", "-i", "-X", "GET", "--max-time", "10", "http://k/api/ping"]);
+});
+
+test("curlFetch throws when curl itself fails", async () => {
+  const { exec } = fakeExec("", 7);
+  await assert.rejects(curlFetch(exec)("http://k/mcp", { method: "POST" }), /curl exited 7/);
+});
+
+test("mcp uses mcpFetch, not fetch, for the MCP session", async () => {
+  const { seen: restSeen, fetch: restFetch } = mcpFetch();
+  const { seen: mcpSeen, fetch: mcpOnlyFetch } = mcpFetch();
+  const k = createKanzo({ base: "http://k", fetch: restFetch, mcpFetch: mcpOnlyFetch });
+  await k.mcp("get_task", { id: "p#1" });
+  assert.equal(restSeen.length, 0);
+  assert.equal(mcpSeen.length, 4);
 });

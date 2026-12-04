@@ -4,7 +4,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Popup } from "gpui-base";
 import { shared, setShared, props, spaces, panes, agents, theme, closeOverlay, openOverlay, exec, readTextFile, writeTextFile, home, appHome, nextCommand } from "herdr";
 import { canLead } from "./lease.js";
-import { resolveUrl, createKanzo } from "./kanzo.js";
+import { resolveUrl, createKanzo, curlFetch } from "./kanzo.js";
 import { emptyStore, configFor, withConfig, readiness, programsFrom, detectPrograms } from "./config.js";
 import { plan } from "./plan.js";
 import { branchFor, worktreePath, ensureWorktree, defaultBranch, workerPrompt, reviewerPrompt, leadPrompt, leadBranchFor, leadWorktreePath, argvFor, trustClaude } from "./launch.js";
@@ -137,7 +137,7 @@ export default class StudioFactory extends View {
 
   async kanzo() {
     this.base ??= resolveUrl(null, () => readTextFile(`${home()}/kanzo/config.toml`));
-    return createKanzo({ base: await this.base });
+    return createKanzo({ base: await this.base, mcpFetch: curlFetch(exec) });
   }
 
   publish(fields) {

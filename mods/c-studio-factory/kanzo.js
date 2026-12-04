@@ -41,7 +41,54 @@ function parseSse(text, id) {
   return null;
 }
 
-export function createKanzo({ base, fetch: doFetch = globalThis.fetch }) {
+function parseCurlResponse(raw) {
+  let rest = raw ?? "";
+  let statusLine = null;
+  let headerLines = [];
+  // `curl -i` prints one status-line + headers block per response; a request that triggers
+  // "100 Continue" gets that block first, so skip it and keep the final (non-100) block.
+  for (;;) {
+    let sepLen = 4;
+    let idx = rest.indexOf("\r\n\r\n");
+    if (idx === -1) { sepLen = 2; idx = rest.indexOf("\n\n"); }
+    if (idx === -1) break;
+    const lines = rest.slice(0, idx).split(/\r?\n/);
+    if (!lines[0]?.startsWith("HTTP/")) break;
+    statusLine = lines[0];
+    headerLines = lines.slice(1);
+    rest = rest.slice(idx + sepLen);
+    if (/^HTTP\/\S+\s+100\b/.test(statusLine)) continue;
+    break;
+  }
+  const status = statusLine ? Number(statusLine.split(/\s+/)[1]) : 0;
+  const headerMap = new Map();
+  for (const line of headerLines) {
+    const i = line.indexOf(":");
+    if (i === -1) continue;
+    headerMap.set(line.slice(0, i).trim().toLowerCase(), line.slice(i + 1).trim());
+  }
+  return {
+    status, ok: status >= 200 && status < 300,
+    headers: { get: (name) => headerMap.get(String(name).toLowerCase()) ?? null },
+    text: async () => rest,
+  };
+}
+
+// Herdr's `fetch` gives a Response without `headers` (needed to read `mcp-session-id`), so MCP
+// calls go through `curl` via Herdr's `exec` instead. REST calls keep using `fetch`, which works.
+export function curlFetch(exec) {
+  return async function fetch(url, init = {}) {
+    const argv = ["-s", "-i", "-X", init.method ?? "GET", "--max-time", "10"];
+    for (const [k, v] of Object.entries(init.headers ?? {})) argv.push("-H", `${k}: ${v}`);
+    if (init.body !== undefined) argv.push("--data-binary", init.body);
+    argv.push(url);
+    const r = await exec("curl", argv);
+    if (r.code !== 0) throw new Error(`Kanzo: curl exited ${r.code}: ${(r.stderr || r.stdout || "").slice(0, 200)}`);
+    return parseCurlResponse(r.stdout);
+  };
+}
+
+export function createKanzo({ base, fetch: doFetch = globalThis.fetch, mcpFetch = doFetch }) {
   base = base.replace(/\/+$/, "");
   async function call(path, init) {
     const r = await doFetch(base + path, init);
@@ -70,7 +117,7 @@ export function createKanzo({ base, fetch: doFetch = globalThis.fetch }) {
     async mcp(tool, args) {
       const headers = { "content-type": "application/json", accept: "application/json, text/event-stream" };
       const post = async (body, sid) => {
-        const r = await doFetch(`${base}/mcp`, {
+        const r = await mcpFetch(`${base}/mcp`, {
           method: "POST", headers: sid ? { ...headers, "mcp-session-id": sid } : headers, body: JSON.stringify(body),
         });
         if (!r.ok) throw new Error(`Kanzo ${r.status}: ${(await r.text()).slice(0, 200)}`);
@@ -94,7 +141,7 @@ export function createKanzo({ base, fetch: doFetch = globalThis.fetch }) {
         if (msg.result?.isError) throw new Error(`Kanzo: ${msg.result.content?.[0]?.text ?? "tool error"}`);
         return msg.result;
       } finally {
-        const del = doFetch(`${base}/mcp`, { method: "DELETE", headers: { "mcp-session-id": sid } }).catch(() => {});
+        const del = mcpFetch(`${base}/mcp`, { method: "DELETE", headers: { "mcp-session-id": sid } }).catch(() => {});
         await Promise.race([del, new Promise((resolve) => setTimeout(resolve, 5000))]);
       }
     },
