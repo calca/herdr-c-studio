@@ -68,3 +68,8 @@ test("tags arriving as a JSON array are kept as-is", async () => {
   const k = make(async () => ok({ tasks: [{ id: 2, project: "a", tags: ["p1", "api"] }] }));
   assert.deepEqual((await k.board("a"))[0].tags, ["p1", "api"]);
 });
+
+test("projects lists slug and name", async () => {
+  const k = make(async () => ok({ projects: [{ slug: "a", name: "Alpha" }, { slug: "b" }], tasks: [] }));
+  assert.deepEqual(await k.projects(), [{ id: "a", name: "Alpha" }, { id: "b", name: "b" }]);
+});

@@ -34,6 +34,10 @@ export function createKanzo({ base, fetch: doFetch = globalThis.fetch }) {
     async ping() {
       try { return (await (await call("/api/ping")).text()).trim() === "kanzo"; } catch { return false; }
     },
+    async projects() {
+      const d = await (await call("/api/board")).json();
+      return (d.projects ?? []).map((p) => ({ id: p.slug, name: p.name ?? p.slug }));
+    },
     async board(project) {
       const d = await (await call("/api/board")).json();
       return (d.tasks ?? []).filter((t) => t.project === project).map(toTask);
