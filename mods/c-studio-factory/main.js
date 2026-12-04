@@ -120,6 +120,12 @@ export default class StudioFactory extends View {
         if (s.role !== "lead" && doing.has(s.ref)) {
           try { await kanzo.patch(s.id, { status: "todo" }); } catch (e) { error = `${s.ref}: ${String(e?.message ?? e)}`; continue; }
         }
+        if (s.role === "reviewer") {
+          const task = tasks.find((x) => x.ref === s.ref);
+          if (task?.tags.includes("reviewing")) {
+            try { await kanzo.update(s.ref, { tags: task.tags.filter((g) => g !== "reviewing") }); } catch (e) { error = `${s.ref}: ${String(e?.message ?? e)}`; continue; }
+          }
+        }
         this.dropSession(s);
       }
       if (error) return error;
@@ -187,7 +193,9 @@ export default class StudioFactory extends View {
         if (a.kind === "start") {
           if (!readStore().on) continue;
           const err = await this.startSession(a.task, a.role, !!a.resume, store.space, c, kanzo);
-          if (err) { this.skip.add(a.task.ref); failed.add(a.task.ref); out.error = `${a.task.ref}: ${err}`; }
+          if (err) { this.skip.add(a.task.ref); out.error = `${a.task.ref}: ${err}`; }
+          // `reviewing` is added only for a session that was really recorded.
+          if (a.role === "reviewer" && (err || !(shared(SESSIONS) ?? []).some((x) => x.ref === a.task.ref && x.role === "reviewer"))) failed.add(a.task.ref);
         } else if (a.kind === "tag") {
           if (failed.has(a.task.ref)) continue;
           await kanzo.update(a.task.ref, { tags: withTags(a.task, a.add) });
@@ -197,7 +205,8 @@ export default class StudioFactory extends View {
           else if (a.session.role === "lead" && byRef.get(a.session.ref)?.tags.includes("finished")) this.clearInbox(a.session.goal);
         } else if (a.kind === "escalate") {
           // One MCP call sets status, flag and comment; the session is kept if it fails.
-          await kanzo.escalate(a.session.ref, escalationComment(a.reason, a.session));
+          const task = byRef.get(a.session.ref);
+          await kanzo.update(a.session.ref, { status: "review", escalated: true, tags: withTags(task, ["factory"]), comment: escalationComment(a.reason, a.session) });
           this.dropSession(a.session);
         } else if (a.kind === "ask") {
           const task = byRef.get(a.session.ref);
@@ -221,7 +230,7 @@ export default class StudioFactory extends View {
     }
     if (!this.leading) return out;
     setShared(COUNTS, nextCounts(counts, this.prev, out.tasks, done));
-    await this.wake(kanzo, out.tasks);
+    out.error = out.error ?? (await this.wake(kanzo, out.tasks));
     this.prev = byRef;
     await this.handleRequests(kanzo, c);
     return out;
@@ -252,16 +261,18 @@ export default class StudioFactory extends View {
     }
     const inbox = shared(INBOX) ?? {};
     const { send } = deliver(inbox, leads, agentMap(agents()));
+    const errors = [];
     for (const m of send) {
       const goal = leads.find((l) => l.terminal === m.terminal).goal;
       const r = await exec("hc", ["send", m.terminal, m.text]).catch(() => ({ code: 1 }));
-      if (r.code !== 0) continue;
+      if (r.code !== 0) { errors.push(`${leads.find((l) => l.terminal === m.terminal).ref}: could not send the update to its lead`); continue; }
       // Re-read: lines queued while sending stay.
       const now = { ...(shared(INBOX) ?? {}) };
       const rest = (now[goal] ?? []).slice((inbox[goal] ?? []).length);
       if (rest.length) now[goal] = rest; else delete now[goal];
       setShared(INBOX, now);
     }
+    return errors[0] ?? null;
   }
 
   // Goal requests written by other mods; merge/sendback stay in the list for their own handler.
