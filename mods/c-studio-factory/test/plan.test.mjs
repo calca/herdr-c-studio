@@ -273,3 +273,35 @@ test("on=false starts no role, including leads, but leaves live leads alone", ()
   const out = plan(state({ on: false, tasks: [goal] }));
   assert.deepEqual(out.filter((a) => a.kind === "start"), []);
 });
+
+test("an already-escalated goal is not escalated again", () => {
+  const s = sess(9, { role: "lead", goal: 9 });
+  const out = plan(state({
+    tasks: [task(9, { tags: ["goal"], status: "review", escalated: true })], sessions: [s],
+    agents: { t9: { status: "blocked", since: NOW - 600000 } },
+  }));
+  assert.deepEqual(out, []);
+});
+
+test("an escalated goal with too many children is not flagged again", () => {
+  const goal = task(9, { tags: ["goal"], status: "review", escalated: true });
+  const children = Array.from({ length: 16 }, (_, i) => task(100 + i, { tags: ["g9"], status: "todo" }));
+  const out = plan(state({ cap: 20, tasks: [goal, ...children] }));
+  assert.deepEqual(out.filter((a) => a.kind === "too-many"), []);
+});
+
+test("a lead past the start grace with no agent is forgotten, then resumed next pass", () => {
+  const s = sess(9, { role: "lead", goal: 9, started: NOW - 60_000 });
+  const goal = task(9, { tags: ["goal"], status: "doing" });
+  const out = plan(state({ tasks: [goal], sessions: [s], agents: {} }));
+  assert.deepEqual(out, [{ kind: "forget", session: s }]);
+  const again = plan(state({ tasks: [goal], sessions: [] }));
+  assert.deepEqual(again, [{ kind: "start", task: goal, role: "lead", resume: true }]);
+});
+
+test("a lead within the start grace with no agent is left alone", () => {
+  const s = sess(9, { role: "lead", goal: 9, started: NOW - 30_000 });
+  const goal = task(9, { tags: ["goal"], status: "doing" });
+  const out = plan(state({ tasks: [goal], sessions: [s], agents: {} }));
+  assert.deepEqual(out, []);
+});

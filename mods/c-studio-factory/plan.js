@@ -42,8 +42,11 @@ function look(s, task, agent, now, sessions, counts) {
     return agent.status === "working" ? [] : [{ kind: "close", session: s }];
   }
   if (s.role === "lead") {
-    // Idle never escalates a lead; only a prompt left blocked for 10 minutes does.
-    if (agent?.status === "blocked" && aged(agent, now, BLOCKED_MS)) return [{ kind: "escalate-goal", session: s }];
+    // Idle never escalates a lead; only a prompt left blocked for 10 minutes does, and only
+    // once (an already-escalated goal keeps its lead live without repeating the escalation).
+    if (task.status === "doing" && !task.escalated && agent?.status === "blocked" && aged(agent, now, BLOCKED_MS)) {
+      return [{ kind: "escalate-goal", session: s }];
+    }
     return [];
   }
   if (!agent) return reportEscalate(s, task, "stopped", sessions, counts);
@@ -54,16 +57,36 @@ function look(s, task, agent, now, sessions, counts) {
 
 export function plan({ on, cap, tasks, sessions, agents, skip, now, counts = {} }) {
   const byRef = new Map((tasks ?? []).map((t) => [t.ref, t]));
+
+  // A lead whose terminal is gone past the start grace, while its goal is still doing, is dead
+  // (crashed, not merely idle): forget it outright so the fallback resumes a fresh one, rather
+  // than leaving a stale record that blocks the resume check forever.
+  const deadLeadRefs = new Set();
+  for (const s of sessions) {
+    if (s.role !== "lead") continue;
+    const task = byRef.get(s.ref);
+    if (!task || task.status !== "doing") continue;
+    const agent = agentOf(agents, s.terminal);
+    const starting = !agent && s.started != null && now - s.started < START_GRACE_MS;
+    if (!agent && !starting) deadLeadRefs.add(s.ref);
+  }
+  // "Has a live lead" checks (ask routing, resume gating) ignore a lead already forgotten this pass.
+  const liveSessions = sessions.filter((s) => !(s.role === "lead" && deadLeadRefs.has(s.ref)));
+
   const actions = [];
   let live = 0;
   for (const s of sessions) {
+    if (s.role === "lead" && deadLeadRefs.has(s.ref)) {
+      actions.push({ kind: "forget", session: s });
+      continue;
+    }
     const task = byRef.get(s.ref);
     const agent = agentOf(agents, s.terminal);
     const starting = !agent && s.started != null && now - s.started < START_GRACE_MS;
     if (agent || starting) live++;
     // A fresh session isn't listed by agents() until it reports a status.
     if (starting) continue;
-    actions.push(...look(s, task, agent, now, sessions, counts));
+    actions.push(...look(s, task, agent, now, liveSessions, counts));
   }
 
   const list = tasks ?? [];
@@ -75,14 +98,16 @@ export function plan({ on, cap, tasks, sessions, agents, skip, now, counts = {} 
     if (gid !== null) childCounts.set(gid, (childCounts.get(gid) ?? 0) + 1);
   }
   for (const g of list) {
-    if (g.tags.includes("goal") && (childCounts.get(g.id) ?? 0) > MAX_GOAL_TASKS) actions.push({ kind: "too-many", goal: g });
+    if (g.tags.includes("goal") && g.status === "doing" && !g.escalated && (childCounts.get(g.id) ?? 0) > MAX_GOAL_TASKS) {
+      actions.push({ kind: "too-many", goal: g });
+    }
   }
 
   // A worker's `ask` on a plain task, or on a goal task whose goal has no lead, goes to you.
   for (const t of list) {
     if (t.status !== "review" || t.escalated || !t.tags.includes("ask")) continue;
     const gid = goalOf(t);
-    if (gid !== null && hasLiveLead(sessions, gid)) continue;
+    if (gid !== null && hasLiveLead(liveSessions, gid)) continue;
     actions.push({ kind: "route", task: t });
   }
 
@@ -122,10 +147,10 @@ export function plan({ on, cap, tasks, sessions, agents, skip, now, counts = {} 
 
   // Then leads. Goals already doing without a live lead are resumed first (the Plan fallback),
   // within the cap and leadCap but not gated by "nothing ready" (ruling: stop now keeps goals open).
-  let leadCount = sessions.filter((s) => s.role === "lead").length;
+  let leadCount = liveSessions.filter((s) => s.role === "lead").length;
   const cp = leadCap(cap);
   const doingGoals = list
-    .filter((t) => t.tags.includes("goal") && t.status === "doing" && !hasLiveLead(sessions, t.id) && !taken.has(t.ref))
+    .filter((t) => t.tags.includes("goal") && t.status === "doing" && !hasLiveLead(liveSessions, t.id) && !taken.has(t.ref))
     .sort(order);
   for (const goal of doingGoals) {
     if (live >= cap || leadCount >= cp) break;
