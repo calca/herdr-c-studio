@@ -7,7 +7,8 @@ import { canLead } from "./lease.js";
 import { resolveUrl, createKanzo } from "./kanzo.js";
 import { emptyStore, configFor, withConfig, readiness, programsFrom, detectPrograms } from "./config.js";
 import { plan } from "./plan.js";
-import { ensureWorktree, defaultBranch, workerPrompt, reviewerPrompt, leadPrompt, leadBranchFor, leadWorktreePath, argvFor, trustClaude } from "./launch.js";
+import { branchFor, worktreePath, ensureWorktree, defaultBranch, workerPrompt, reviewerPrompt, leadPrompt, leadBranchFor, leadWorktreePath, argvFor, trustClaude } from "./launch.js";
+import { mergeCheck, mergeBranch, cleanupBranch, diffStat } from "./merge.js";
 import { wakeups, goalOf } from "./goals.js";
 import { agentMap, escalationComment, tabName, buildSession, parseDo, findTab, buildStatus, worktreeRoot, withoutSession, graceSessions, restorable, nextCounts, deliver, withoutRequests } from "./engine.js";
 
@@ -232,7 +233,8 @@ export default class StudioFactory extends View {
     setShared(COUNTS, nextCounts(counts, this.prev, out.tasks, done));
     out.error = out.error ?? (await this.wake(kanzo, out.tasks));
     this.prev = byRef;
-    await this.handleRequests(kanzo, c);
+    await this.handleRequests(kanzo, c, store.space, out.tasks);
+    await this.updateStats(c, store.space, out.tasks);
     return out;
   }
 
@@ -275,24 +277,95 @@ export default class StudioFactory extends View {
     return errors[0] ?? null;
   }
 
-  // Goal requests written by other mods; merge/sendback stay in the list for their own handler.
-  async handleRequests(kanzo, c) {
-    const goals = (shared(REQUESTS) ?? []).filter((r) => r.kind === "goal");
-    if (!goals.length) return;
+  // Requests written by other mods: goal, merge and sendback.
+  async handleRequests(kanzo, c, spaceId, tasks) {
+    const mine = (shared(REQUESTS) ?? []).filter((r) => ["goal", "merge", "sendback"].includes(r.kind));
+    if (!mine.length) return;
     const results = { ...(shared(RESULTS) ?? {}) };
-    for (const r of goals) {
+    for (const r of mine) {
       if (!this.leading) return;
       if (results[r.id]) continue;
       try {
-        if (!c.project) throw new Error("No project chosen for the factory");
-        await kanzo.create({ project: c.project, title: r.title, description: r.description, tags: ["goal"], human: true });
-        results[r.id] = { ok: true };
+        if (r.kind === "goal") {
+          if (!c.project) throw new Error("No project chosen for the factory");
+          await kanzo.create({ project: c.project, title: r.title, description: r.description, tags: ["goal"], human: true });
+          results[r.id] = { ok: true };
+        } else {
+          results[r.id] = await this.gate(kanzo, r, spaceId, tasks);
+        }
       } catch (e) {
         results[r.id] = { ok: false, error: String(e?.message ?? e) };
       }
       setShared(RESULTS, { ...(shared(RESULTS) ?? {}), [r.id]: results[r.id] });
     }
-    setShared(REQUESTS, withoutRequests(shared(REQUESTS), goals.map((r) => r.id)));
+    setShared(REQUESTS, withoutRequests(shared(REQUESTS), mine.map((r) => r.id)));
+  }
+
+  // Merge or send back a task that waits for merge. Git runs only here, on the leader.
+  async gate(kanzo, r, spaceId, tasks) {
+    const task = (tasks ?? []).find((t) => t.ref === r.ref);
+    if (!task || task.status !== "review" || !task.tags.includes("merge")) return { ok: false, error: "not waiting for merge" };
+    const tags = task.tags.filter((g) => g !== "merge");
+    if (r.kind === "sendback") {
+      await kanzo.update(task.ref, { status: "todo", tags, comment: r.comment });
+      return { ok: true };
+    }
+    const space = spaces().find((x) => x.id === spaceId);
+    if (!space) throw new Error("No space chosen for the factory");
+    const repo = space.folder;
+    const base = await defaultBranch(repo, exec);
+    const check = await mergeCheck({ repo, base, exec });
+    if (!check.ok) return { ok: false, error: check.why };
+    const branch = this.branchOf(task);
+    const merged = await mergeBranch({ repo, base, branch, exec });
+    if (merged.result === "conflict") {
+      await kanzo.update(task.ref, { status: "todo", tags, comment: "merge conflict with main: rebase on main and resolve" });
+      return { ok: true, note: "merge conflict: sent back to the worker" };
+    }
+    let note;
+    try {
+      const root = worktreeRoot(await readTextFile(`${appHome()}/settings.json`), home());
+      const clean = await cleanupBranch({ repo, path: this.pathOf(root, repo, task), branch, exec });
+      if (!clean.ok) note = `merged, but cleanup failed: ${clean.error}`;
+    } catch (e) {
+      note = `merged, but cleanup failed: ${String(e?.message ?? e)}`;
+    }
+    try {
+      await kanzo.update(task.ref, { status: "done", tags });
+    } catch (e) {
+      return { ok: false, error: `merged, but Kanzo was not updated (${String(e?.message ?? e)}): click Merge again` };
+    }
+    return note ? { ok: true, note } : { ok: true };
+  }
+
+  branchOf(task) { return task.tags.includes("goal") ? leadBranchFor(task) : branchFor(task); }
+
+  pathOf(root, repo, task) { return task.tags.includes("goal") ? leadWorktreePath(root, repo, task) : worktreePath(root, repo, task); }
+
+  // Diff stats for the tasks that wait on a human, cached by the branch head.
+  async updateStats(c, spaceId, tasks) {
+    const space = spaces().find((x) => x.id === spaceId);
+    this.stats ??= {};
+    this.statCache ??= new Map();
+    if (!space) return;
+    const stats = {};
+    let base = null;
+    for (const t of tasks ?? []) {
+      if (!(t.status === "review" || t.tags.includes("merge"))) continue;
+      try {
+        const branch = this.branchOf(t);
+        const head = await exec("git", ["rev-parse", branch], { cwd: space.folder });
+        if (head.code !== 0) continue;
+        const sha = String(head.stdout).trim();
+        const hit = this.statCache.get(branch);
+        if (hit?.sha === sha) { stats[t.ref] = hit.stat; continue; }
+        base ??= await defaultBranch(space.folder, exec);
+        const stat = await diffStat({ repo: space.folder, base, branch, exec });
+        this.statCache.set(branch, { sha, stat });
+        stats[t.ref] = stat;
+      } catch { /* the card shows no stat */ }
+    }
+    this.stats = stats;
   }
 
   dropSession(s) {
