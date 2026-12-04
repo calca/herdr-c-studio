@@ -51,3 +51,20 @@ test("events returns normalized shape", async () => {
   assert.deepEqual(await k.events("5", "a"), { events: [{ a: 1 }], last: "9", reset: false });
   assert.match(url, /since=5&wait=25&project=a/);
 });
+
+test("events omits since when there is no cursor", async () => {
+  let url;
+  const k = make(async (u) => { url = u; return ok({ events: [], last: null }); });
+  await k.events(null, "a", 0);
+  assert.equal(url.includes("since="), false);
+  assert.match(url, /wait=0&project=a/);
+});
+
+test("board tolerates a board without tasks", async () => {
+  assert.deepEqual(await make(async () => ok({})).board("a"), []);
+});
+
+test("tags arriving as a JSON array are kept as-is", async () => {
+  const k = make(async () => ok({ tasks: [{ id: 2, project: "a", tags: ["p1", "api"] }] }));
+  assert.deepEqual((await k.board("a"))[0].tags, ["p1", "api"]);
+});

@@ -36,12 +36,13 @@ export function createKanzo({ base, fetch: doFetch = globalThis.fetch }) {
     },
     async board(project) {
       const d = await (await call("/api/board")).json();
-      return d.tasks.filter((t) => t.project === project).map(toTask);
+      return (d.tasks ?? []).filter((t) => t.project === project).map(toTask);
     },
     async patch(id, fields) { await send("PATCH", `/api/tasks/${id}`, fields); },
     async comment(id, body) { await send("POST", `/api/tasks/${id}/comments`, { body, author: "factory" }); },
     async events(since, project, wait = 25) {
-      const q = `since=${encodeURIComponent(since ?? "")}&wait=${wait}&project=${encodeURIComponent(project)}`;
+      const cursor = since ? `since=${encodeURIComponent(since)}&` : "";
+      const q = `${cursor}wait=${wait}&project=${encodeURIComponent(project)}`;
       const d = await (await call(`/api/events?${q}`)).json();
       return { events: d.events ?? [], last: d.last ?? since, reset: !!d.reset };
     },
