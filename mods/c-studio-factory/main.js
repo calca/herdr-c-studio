@@ -5,10 +5,10 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { shared, setShared, props, spaces, panes, agents, theme, closeOverlay, openOverlay, exec, readTextFile, writeTextFile, home, appHome, nextCommand } from "herdr";
 import { canLead } from "./lease.js";
 import { resolveUrl, createKanzo } from "./kanzo.js";
-import { emptyStore, configFor, withConfig, readiness, programsFrom, splitClosed } from "./config.js";
+import { emptyStore, configFor, withConfig, readiness, programsFrom, detectPrograms } from "./config.js";
 import { plan } from "./plan.js";
 import { ensureWorktree, workerPrompt, argvFor, trustClaude } from "./launch.js";
-import { agentMap, escalationComment, tabName, buildSession, parseDo, findTab, buildStatus, worktreeRoot, withoutSession } from "./engine.js";
+import { agentMap, escalationComment, tabName, buildSession, parseDo, findTab, buildStatus, worktreeRoot, withoutSession, graceSessions, restorable } from "./engine.js";
 
 const LEASE = "c-studio-factory.lease";
 const STORE = "c-studio-factory";
@@ -21,33 +21,24 @@ const mine = (s) => !s.machine;
 const readStore = () => shared(STORE) ?? emptyStore();
 const writeStore = (patch) => setShared(STORE, { ...readStore(), ...patch });
 
-async function closeAll() {
-  const sessions = shared(SESSIONS) ?? [];
-  const closed = await Promise.all(sessions.map(async (s) => {
-    if (!s.tab) return true;
-    try { return (await exec("herdr-app", ["do", "tab.close", JSON.stringify({ id: s.tab, confirmed: true })])).code === 0; } catch { return false; }
-  }));
-  const { kept, error } = splitClosed(sessions, closed);
-  setShared(SESSIONS, kept);
-  setShared(STATUS, { error });
-}
+const stopPending = (store) => Boolean(store.stopNow) && store.stopNow !== store.stopDone;
 
 export default class StudioFactory extends View {
   init(_props, cx) {
     this.me = Math.random().toString(36).slice(2);
     this.leading = false;
     if (props()?.overlay) return this.initDialog(cx);
+    this.leaderSince = null;
     cx.spawn(async (c) => {
       for (;;) {
-        const now = Date.now();
-        this.leading = canLead(shared(LEASE), this.me, now);
-        if (this.leading) setShared(LEASE, { owner: this.me, at: now });
+        this.lead(Date.now());
         await c.sleep(2000);
       }
     });
     this.busy = false;
     cx.spawn(async (c) => {
-      for (;;) if ((await nextCommand()) === "stop-now") await this.stopNow(c);
+      // Any instance records the request; the leader closes the tabs under its busy guard.
+      for (;;) if ((await nextCommand()) === "stop-now") writeStore({ on: false, stopNow: Date.now() });
     });
     this.skip = new Set();
     this.lastStatus = null;
@@ -74,13 +65,55 @@ export default class StudioFactory extends View {
     });
   }
 
-  // Turns the factory off, then waits for any step in flight and holds the busy guard,
-  // so a start can't add a session after the tabs were closed.
-  async stopNow(c) {
-    writeStore({ on: false });
-    while (this.busy) await c.sleep(100);
-    this.busy = true;
-    try { await closeAll(); } finally { this.busy = false; }
+  // Only an engine with work (factory on, sessions, a stop request) holds the lease, so an idle
+  // factory writes nothing.
+  lead(now) {
+    const store = readStore();
+    const wanted = store.on || (shared(SESSIONS) ?? []).length > 0 || stopPending(store);
+    if (!wanted) {
+      this.leading = false;
+      this.leaderSince = null;
+      const cur = shared(STATUS);
+      const off = buildStatus({ on: false, sessions: [], cap: configFor(store, store.space).cap, tasks: null, error: null });
+      if (cur && JSON.stringify(cur) !== JSON.stringify(off)) setShared(STATUS, off);
+      return;
+    }
+    const was = this.leading;
+    this.leading = canLead(shared(LEASE), this.me, now);
+    if (this.leading) {
+      setShared(LEASE, { owner: this.me, at: now });
+      if (!was) this.leaderSince = now;
+    } else {
+      this.leaderSince = null;
+    }
+  }
+
+  // Stop now: close every session's tab and put its task back to todo. The work stays on its
+  // branch and worktree, which the next start reuses.
+  async handleStop() {
+    const store = readStore();
+    if (!stopPending(store)) return null;
+    const sessions = shared(SESSIONS) ?? [];
+    let error = null;
+    if (sessions.length) {
+      const project = configFor(store, store.space).project;
+      let tasks = null;
+      let kanzo = null;
+      try { kanzo = await this.kanzo(); tasks = project ? await kanzo.board(project) : []; } catch { /* retried next step */ }
+      if (tasks === null) return "Kanzo not reachable; stop now will retry";
+      const doing = new Set(restorable(sessions, tasks).map((s) => s.ref));
+      for (const s of sessions) {
+        const err = await this.closeTab(s, false);
+        if (err) { error = err; continue; }
+        if (doing.has(s.ref)) {
+          try { await kanzo.patch(s.id, { status: "todo" }); } catch (e) { error = `${s.ref}: ${String(e?.message ?? e)}`; continue; }
+        }
+        this.dropSession(s);
+      }
+      if (error) return error;
+    }
+    writeStore({ stopDone: store.stopNow });
+    return null;
   }
 
   async kanzo() {
@@ -99,7 +132,7 @@ export default class StudioFactory extends View {
       if (--this.hold.left <= 0) this.hold = null;
     }
     this.lastStatus = buildStatus({ ...fields, sessions, error });
-    setShared(STATUS, this.lastStatus);
+    if (JSON.stringify(this.lastStatus) !== JSON.stringify(cur)) setShared(STATUS, this.lastStatus);
   }
 
   async step() {
@@ -107,6 +140,8 @@ export default class StudioFactory extends View {
     this.busy = true;
     let fields = { on: false, cap: configFor(readStore(), readStore().space).cap, tasks: null, error: null };
     try {
+      const stopError = await this.handleStop();
+      if (stopError) this.hold = { error: stopError, left: 3 };
       fields = await this.runStep();
     } catch (e) {
       fields.error = String(e?.message ?? e);
@@ -119,15 +154,17 @@ export default class StudioFactory extends View {
   async runStep() {
     const store = readStore();
     const c = configFor(store, store.space);
-    const ready = readiness(store, spaces().filter(mine).map((x) => x.id), this.programs().map((p) => p.key));
+    const ready = readiness(store, spaces().filter(mine).map((x) => x.id), (await this.programsNow()).map((p) => p.key));
     const on = store.on && ready.ok;
     if (!on) this.skip.clear();
     const out = { on, cap: c.cap, tasks: null, error: store.on && !ready.ok ? ready.why : null };
-    if (!ready.ok) return out;
+    // Not ready blocks only new starts; sessions are still watched while the project is known.
+    if (!c.project) return out;
     const kanzo = await this.kanzo();
     try { out.tasks = await kanzo.board(c.project); } catch { out.error = "Kanzo not reachable"; return out; }
 
-    const actions = plan({ on, cap: c.cap, tasks: out.tasks, sessions: shared(SESSIONS) ?? [], agents: agentMap(agents()), skip: this.skip, now: Date.now() });
+    const sessions = graceSessions(shared(SESSIONS) ?? [], this.leaderSince);
+    const actions = plan({ on, cap: c.cap, tasks: out.tasks, sessions, agents: agentMap(agents()), skip: this.skip, now: Date.now() });
     for (const a of actions) {
       if (!this.leading) break;
       try {
@@ -156,12 +193,12 @@ export default class StudioFactory extends View {
     setShared(SESSIONS, withoutSession(shared(SESSIONS) ?? [], s));
   }
 
-  async closeTab(s) {
+  async closeTab(s, drop = true) {
     if (s.tab) {
       const r = await doCmd("tab.close", { id: s.tab, confirmed: true });
       if (!r.ok) return `${s.ref}: ${r.error}`;
     }
-    this.dropSession(s);
+    if (drop) this.dropSession(s);
     return null;
   }
 
@@ -177,14 +214,23 @@ export default class StudioFactory extends View {
       return String(e?.message ?? e);
     }
     if (!this.leading) return "lost leadership";
+    if (!readStore().on) return null;
     await kanzo.patch(task.id, { status: "doing" });
+    const putBack = () => kanzo.patch(task.id, { status: "todo" }).catch(() => {});
+    // Stop now writes on:false first, so a start that began earlier backs out here.
+    if (!readStore().on) { await putBack(); return null; }
     const argv = argvFor(c.program, c.models.worker, workerPrompt(task, wt));
     const r = await doCmd("tab.new", { space: spaceId, folder: wt.path, name: tabName(task), argv, focus: false });
     if (!r.ok) {
-      await kanzo.patch(task.id, { status: "todo" }).catch(() => {});
+      await putBack();
       return r.error;
     }
     const tab = r.data.tab ?? findTab(panes(), r.data.terminal);
+    if (!readStore().on) {
+      if (tab) await doCmd("tab.close", { id: tab, confirmed: true });
+      await putBack();
+      return null;
+    }
     setShared(SESSIONS, [...(shared(SESSIONS) ?? []), buildSession(task, wt, { ...r.data, tab }, Date.now())]);
     return null;
   }
@@ -215,6 +261,7 @@ export default class StudioFactory extends View {
       input.on("change", (_e, c) => this.setConfig({ models: { [key]: input.value() } }, c, false));
       this.models[key] = { input, for: null };
     }
+    this.programsNow().then(() => cx.notify());
     cx.spawn(async (c) => {
       try {
         const base = await resolveUrl(null, () => readTextFile(`${home()}/kanzo/config.toml`));
@@ -243,9 +290,15 @@ export default class StudioFactory extends View {
     cx.notify();
   }
 
+  // The launcher's cached list when this machine has one, else a detection cached in this instance.
   programs() {
-    const known = shared("new-menu.agents") ?? {};
-    return programsFrom(known[""] ?? []);
+    const cached = (shared("new-menu.agents") ?? {})[""];
+    return cached ? programsFrom(cached) : this.detected ?? [];
+  }
+
+  async programsNow() {
+    if (!(shared("new-menu.agents") ?? {})[""]) this.detected ??= await (this.detecting ??= detectPrograms(exec));
+    return this.programs();
   }
 
   close() {

@@ -38,3 +38,15 @@ test("worktreeRoot", () => {
 test("withoutSession", () => {
   assert.deepEqual(withoutSession([s, { ref: "p#2" }], s), [{ ref: "p#2" }]);
 });
+
+import { graceSessions, restorable } from "../engine.js";
+test("graceSessions delays judging sessions until the leader has led for a while", () => {
+  const out = graceSessions([{ ref: "a", started: 10 }, { ref: "b", started: 500 }, { ref: "c" }], 100);
+  assert.deepEqual(out.map((x) => x.started), [100, 500, 100]);
+  const same = [{ ref: "a", started: 10 }];
+  assert.equal(graceSessions(same, null), same);
+});
+test("restorable lists only sessions whose task is still in doing", () => {
+  const tasks = [{ ref: "a", status: "doing" }, { ref: "b", status: "review" }];
+  assert.deepEqual(restorable([{ ref: "a" }, { ref: "b" }, { ref: "c" }], tasks).map((x) => x.ref), ["a"]);
+});

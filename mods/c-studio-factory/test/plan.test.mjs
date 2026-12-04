@@ -118,3 +118,8 @@ test("after the grace period a session without an agent is escalated as stopped"
   const out = plan(state({ tasks: [task(1, { status: "doing" })], sessions: [s] }));
   assert.deepEqual(out, [{ kind: "escalate", session: s, reason: "stopped" }]);
 });
+
+test("a remote terminal with the same id does not keep a local session alive", () => {
+  const out = plan(state({ tasks: [task(1, { status: "doing" })], sessions: [sess(1)], agents: { "m/t1": working } }));
+  assert.deepEqual(out.map((a) => [a.kind, a.reason]), [["escalate", "stopped"]]);
+});

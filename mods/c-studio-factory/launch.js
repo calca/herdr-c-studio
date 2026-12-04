@@ -9,10 +9,20 @@ export const worktreePath = (root, repo, task) => `${root.replace(/\/+$/, "")}/$
 const git = (exec, cwd, args) => exec("git", args, { cwd });
 
 export async function defaultBranch(repo, exec) {
-  const head = await git(exec, repo, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
-  if (head.code === 0 && head.stdout.trim()) return head.stdout.trim();
-  const main = await git(exec, repo, ["rev-parse", "--verify", "--quiet", "refs/heads/main"]);
-  return main.code === 0 ? "main" : "master";
+  const has = async (ref) => (await git(exec, repo, ["rev-parse", "--verify", "--quiet", ref])).code === 0;
+  const head = await git(exec, repo, ["symbolic-ref", "refs/remotes/origin/HEAD"]);
+  const name = head.code === 0 ? head.stdout.trim().replace(/^refs\/remotes\/origin\//, "") : "";
+  if (name) {
+    if (await has(`refs/heads/${name}`)) return name;
+    if (await has(`refs/remotes/origin/${name}`)) return `origin/${name}`;
+  }
+  return (await has("refs/heads/main")) ? "main" : "master";
+}
+
+// The directory as the file system sees it (/private/var for /var); the input when it can't be resolved.
+async function real(exec, dir) {
+  const r = await exec("/bin/sh", ["-c", 'cd "$1" && pwd -P', "sh", dir]);
+  return r.code === 0 && r.stdout.trim() ? r.stdout.trim() : dir;
 }
 
 export async function ensureWorktree({ repo, root, task, exec }) {
@@ -20,14 +30,19 @@ export async function ensureWorktree({ repo, root, task, exec }) {
   const path = worktreePath(root, repo, task);
   const list = await git(exec, repo, ["worktree", "list", "--porcelain"]);
   if (list.code !== 0) throw new Error((list.stderr || list.stdout || "git worktree list failed").trim());
-  // git reports resolved paths (/private/var for /var), so a checkout of the branch counts too.
-  for (const block of list.stdout.split(/\n\n+/)) {
+  const wanted = await real(exec, path);
+  const blocks = list.stdout.split(/\n\n+/).filter(Boolean).map((block) => {
     const lines = block.split("\n");
-    const at = lines.find((l) => l.startsWith("worktree "))?.slice(9);
-    if (at === path || lines.includes(`branch refs/heads/${branch}`)) return { path: at, branch };
+    return { at: lines.find((l) => l.startsWith("worktree "))?.slice(9), branch: lines.includes(`branch refs/heads/${branch}`) };
+  });
+  // The first block is the main checkout: never hand it to an agent.
+  for (const [i, b] of blocks.entries()) {
+    if (i > 0 && b.at && (await real(exec, b.at)) === wanted) return { path: b.at, branch };
   }
+  const elsewhere = blocks.find((b) => b.branch);
+  if (elsewhere) throw new Error(`${branch} is checked out in ${elsewhere.at}`);
   const exists = (await git(exec, repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`])).code === 0;
-  const args = exists ? ["worktree", "add", path, branch] : ["worktree", "add", "-b", branch, path, await defaultBranch(repo, exec)];
+  const args = exists ? ["worktree", "add", path, branch] : ["worktree", "add", "--no-track", "-b", branch, path, await defaultBranch(repo, exec)];
   const r = await git(exec, repo, args);
   if (r.code !== 0) throw new Error((r.stderr || r.stdout || "git worktree add failed").trim());
   return { path, branch };

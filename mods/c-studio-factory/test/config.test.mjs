@@ -53,3 +53,10 @@ test("splitClosed keeps sessions whose tab failed to close and reports them", ()
   assert.deepEqual(splitClosed(sessions, [true, false, true]), { kept: [{ tab: "b" }], error: "Couldn't close 1 tab(s)" });
   assert.deepEqual(splitClosed(sessions, [true, true, true]), { kept: [], error: null });
 });
+
+import { detectPrograms } from "../config.js";
+test("detectPrograms finds installed copilot and claude through the login shell", async () => {
+  const exec = async (cmd, args) => ({ code: args[1] === "command -v claude" ? 0 : 1, stdout: "", stderr: "" });
+  assert.deepEqual(await detectPrograms(exec), [{ key: "claude", name: "Claude", run: "claude" }]);
+  assert.deepEqual(await detectPrograms(async () => { throw new Error("x"); }), []);
+});

@@ -3,9 +3,8 @@ const IDLE_MS = 120_000;
 const BLOCKED_MS = 600_000;
 const START_GRACE_MS = 60_000;
 
-// agents() addresses are `t7`, or `machine/t7` for another machine.
-const sameTerminal = (address, terminal) =>
-  Boolean(address) && (address === terminal || address.endsWith(`/${terminal}`));
+// agents() addresses are `t7`, or `machine/t7` for another machine; factory sessions are local.
+const sameTerminal = (address, terminal) => Boolean(address) && address === terminal;
 
 function agentOf(agents, terminal) {
   const key = Object.keys(agents).find((k) => sameTerminal(k, terminal));

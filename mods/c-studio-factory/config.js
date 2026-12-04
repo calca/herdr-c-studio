@@ -31,6 +31,16 @@ export function programsFrom(known) {
     .map(({ key, name, run }) => ({ key, name, run }));
 }
 
+const PROGRAM_NAMES = { copilot: "Copilot", claude: "Claude" };
+
+// Fallback for a machine whose launcher never cached its agent list.
+export async function detectPrograms(exec) {
+  const found = await Promise.all(Object.keys(PROGRAM_NAMES).map(async (key) => {
+    try { return (await exec("/bin/zsh", ["-lc", `command -v ${key}`])).code === 0; } catch { return false; }
+  }));
+  return Object.keys(PROGRAM_NAMES).filter((_, i) => found[i]).map((key) => ({ key, name: PROGRAM_NAMES[key], run: key }));
+}
+
 export function splitClosed(sessions, closed) {
   const kept = sessions.filter((_, i) => !closed[i]);
   return { kept, error: kept.length ? `Couldn't close ${kept.length} tab(s)` : null };

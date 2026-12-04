@@ -43,4 +43,13 @@ export function worktreeRoot(settingsText, userHome) {
   return path.replace(/\/+$/, "");
 }
 
+// Sessions a new leader inherits are judged only after the start-up grace, counted from when it took the lease.
+export const graceSessions = (sessions, leaderSince) =>
+  leaderSince == null ? sessions : sessions.map((s) => ({ ...s, started: Math.max(s.started ?? 0, leaderSince) }));
+
+export const restorable = (sessions, tasks) => {
+  const doing = new Set((tasks ?? []).filter((t) => t.status === "doing").map((t) => t.ref));
+  return sessions.filter((s) => doing.has(s.ref));
+};
+
 export const withoutSession = (sessions, s) => sessions.filter((x) => x.ref !== s.ref);

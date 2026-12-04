@@ -79,3 +79,34 @@ test("defaultBranch falls back to master", async () => {
   const r = await repo("master");
   try { assert.equal(await defaultBranch(r, exec), "master"); } finally { rm(r); }
 });
+
+test("ensureWorktree refuses a branch checked out in the main checkout", async () => {
+  const r = await repo("main");
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "factory-root-")));
+  try {
+    await sh(r, "checkout", "-b", "factory/web-12");
+    await assert.rejects(ensureWorktree({ repo: r, root, task, exec }), (e) => e.message === `factory/web-12 is checked out in ${r}`);
+  } finally { rm(r, root); }
+});
+
+test("ensureWorktree refuses a branch checked out in another worktree", async () => {
+  const r = await repo("main");
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "factory-root-")));
+  const other = path.join(root, "elsewhere");
+  try {
+    await sh(r, "worktree", "add", "-b", "factory/web-12", other);
+    await assert.rejects(ensureWorktree({ repo: r, root, task, exec }), /factory\/web-12 is checked out in .*elsewhere/);
+  } finally { rm(r, root); }
+});
+
+test("defaultBranch returns the local branch origin/HEAD points to", async () => {
+  const origin = await repo("main");
+  const clone = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "factory-clone-")));
+  try {
+    await sh(clone, "clone", origin, ".");
+    assert.equal(await defaultBranch(clone, exec), "main");
+    await sh(clone, "checkout", "-b", "work");
+    await sh(clone, "branch", "-D", "main");
+    assert.equal(await defaultBranch(clone, exec), "origin/main");
+  } finally { rm(origin, clone); }
+});
