@@ -63,3 +63,29 @@ export function recentComments(comments, count = 3, max = 280) {
     return { author: c.author ?? "", at: c.created_at ?? c.at ?? null, body: body.length > max ? body.slice(0, max - 1).trimEnd() + "…" : body };
   });
 }
+
+export const BOARD_COLUMNS = ["queue", "working", "merge", "needs"];
+// Follows the selected card as its task moves on the board: the same column (and role) when it is
+// still there, else wherever it went; null once it has left the board (the panel closes).
+export function relocate(selected, status) {
+  if (!selected) return null;
+  const at = (col) => (status?.[col] ?? []).filter((x) => x.ref === selected.ref);
+  const pickIn = (col) => {
+    const hits = at(col);
+    const hit = hits.find((x) => !selected.role || x.role === selected.role) ?? hits[0];
+    return hit ? { ...selected, column: col, role: col === "working" ? hit.role ?? null : selected.role, title: hit.title ?? selected.title } : null;
+  };
+  return pickIn(selected.column) ?? BOARD_COLUMNS.filter((c) => c !== selected.column).map(pickIn).find(Boolean) ?? null;
+}
+
+// A small button's click: never reaches the card under it, and acts only when enabled.
+export const buttonClick = (enabled, action) => (_e, cx) => {
+  cx.stop_propagation();
+  if (enabled) action(cx);
+};
+
+const ROLES = { worker: "Worker", reviewer: "Review", review: "Review", lead: "Lead" };
+export const roleLabel = (role) => (role ? ROLES[role] ?? role : null);
+
+// What the detail panel says when Kanzo's answer is not a task.
+export const detailError = (status) => (status === 404 ? "Task not found" : "Kanzo didn't answer");

@@ -88,8 +88,12 @@ export function curlFetch(exec) {
   };
 }
 
-// sleep(ms): mods have no setTimeout (Herdr's throws), so main.js passes cx.sleep.
-export function createKanzo({ base, fetch: doFetch = globalThis.fetch, mcpFetch = doFetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+// sleep(ms): mods have no setTimeout (Herdr's throws), so main.js passes cx.sleep; without it the
+// wait resolves at once there (the DELETE is still capped by curl's --max-time).
+export const timerSleep = (ms) => new Promise((resolve) => {
+  try { setTimeout(resolve, ms); } catch { resolve(); }
+});
+export function createKanzo({ base, fetch: doFetch = globalThis.fetch, mcpFetch = doFetch, sleep = timerSleep }) {
   base = base.replace(/\/+$/, "");
   async function call(path, init) {
     const r = await doFetch(base + path, init);

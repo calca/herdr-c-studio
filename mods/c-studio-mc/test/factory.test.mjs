@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { withRequest, workingNote, needsNote, boardSig, worktreeFolder, clickAction, kanzoBase, taskUrl, branchName, recentComments } from "../factory.js";
+import { withRequest, workingNote, needsNote, boardSig, worktreeFolder, clickAction, kanzoBase, taskUrl, branchName, recentComments, relocate, buttonClick, roleLabel, detailError } from "../factory.js";
 
 test("withRequest keeps the requests already there", () => {
   const theirs = { id: "a", kind: "merge", ref: "p#1" };
@@ -58,4 +58,32 @@ test("recentComments are newest first, few and short", () => {
   const long = recentComments([{ body: "x".repeat(400) }], 3, 10)[0].body;
   assert.equal(long.length, 10);
   assert.ok(long.endsWith("…"));
+});
+
+test("relocate follows the selected task across columns and drops it when gone", () => {
+  const sel = { ref: "p#1", id: 1, title: "T", column: "merge", role: null };
+  const board = { queue: [], working: [], merge: [{ ref: "p#1", title: "T" }], needs: [] };
+  assert.equal(relocate(sel, board).column, "merge");
+  const moved = relocate(sel, { ...board, merge: [], working: [{ ref: "p#1", title: "T", role: "reviewer" }] });
+  assert.deepEqual([moved.column, moved.role], ["working", "reviewer"]);
+  assert.equal(relocate(sel, { queue: [], working: [], merge: [], needs: [] }), null);
+  const two = { working: [{ ref: "p#1", role: "worker" }, { ref: "p#1", role: "reviewer" }] };
+  assert.equal(relocate({ ref: "p#1", column: "working", role: "reviewer" }, two).role, "reviewer");
+  assert.equal(relocate(null, board), null);
+});
+
+test("buttonClick always stops the click, and acts only when enabled", () => {
+  let stops = 0, acts = 0;
+  const cx = { stop_propagation: () => { stops++; } };
+  buttonClick(false, () => { acts++; })(null, cx);
+  buttonClick(true, () => { acts++; })(null, cx);
+  assert.deepEqual([stops, acts], [2, 1]);
+});
+
+test("roleLabel and detailError", () => {
+  assert.equal(roleLabel("reviewer"), "Review");
+  assert.equal(roleLabel("worker"), "Worker");
+  assert.equal(roleLabel(null), null);
+  assert.equal(detailError(404), "Task not found");
+  assert.equal(detailError(0), "Kanzo didn't answer");
 });

@@ -6,7 +6,8 @@ import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui
 import { spaces, agents, panes, run, theme, shared, setShared, window, layoutOptions, settings, hc, openOverlay, nextCommand, home, exec, readTextFile } from "herdr";
 import { parsePrompt, keysFor } from "./prompt.js";
 import { withRequest, requestId, workingNote, needsNote, GOAL_WORDS, boardSig, worktreeFolder,
-  PANEL_MIN_WIDTH, PANEL_WIDTH, clickAction, kanzoBase, taskUrl, branchName, plain, recentComments } from "./factory.js";
+  PANEL_MIN_WIDTH, PANEL_WIDTH, clickAction, kanzoBase, taskUrl, branchName, plain, recentComments,
+  relocate, buttonClick, roleLabel, detailError } from "./factory.js";
 
 const SCOPE = "c-studio-mc.space";
 // The Factory (mods/c-studio-factory) runs its workers as agents; Mission Control is where it is watched.
@@ -143,20 +144,26 @@ export default class MissionControl extends View {
     if (act === "kanzo") return this.openKanzo(card.id);
     if (this.selected?.ref === card.ref && this.selected?.column === card.column) return this.unselect(cx);
     this.selected = card;
-    if (!this.details.has(card.id)) {
-      this.details.set(card.id, { loading: true });
-      cx.spawn(async (c) => {
-        try {
-          const r = await fetch(`${this.kanzo}/api/tasks/${card.id}`);
-          if (!r.ok) throw new Error(`Kanzo ${r.status}`);
-          const d = await r.json();
-          if (this.details.has(card.id)) this.details.set(card.id, { task: d.task ?? {}, comments: recentComments(d.comments) });
-        } catch (e) {
-          if (this.details.has(card.id)) this.details.set(card.id, { error: "Kanzo didn't answer" });
-        }
-        c.notify();
-      });
-    }
+    if (!this.details.has(card.id)) this.loadDetail(card.id, cx);
+    cx.notify();
+  }
+
+  // The task as Kanzo has it, for the panel (also its Retry).
+  loadDetail(id, cx) {
+    this.details.set(id, { loading: true });
+    cx.spawn(async (c) => {
+      let status = 0;
+      try {
+        const r = await fetch(`${this.kanzo}/api/tasks/${id}`);
+        status = r.status;
+        if (!r.ok) throw new Error(`Kanzo ${r.status}`);
+        const d = await r.json();
+        if (this.details.has(id)) this.details.set(id, { task: d.task ?? {}, comments: recentComments(d.comments) });
+      } catch {
+        if (this.details.has(id)) this.details.set(id, { error: detailError(status) });
+      }
+      c.notify();
+    });
     cx.notify();
   }
 
@@ -465,6 +472,11 @@ export default class MissionControl extends View {
         const x = sessions.find((y) => y.ref === ref && y.role !== "lead" && agentOf.has(y.terminal)) ?? sessions.find((y) => y.ref === ref && agentOf.has(y.terminal));
         return x ? agentOf.get(x.terminal) : null;
       };
+      // The selection follows its task across columns, and closes once the task leaves the board.
+      if (this.selected && fs?.loaded) {
+        const next = relocate(this.selected, fs);
+        if (!next) { this.selected = null; this.details.clear(); } else this.selected = next;
+      }
       const isSel = (ref, column) => wide && this.selected?.ref === ref && this.selected?.column === column;
       const pickOf = (q, column, a, role) => (cx) => this.pick({ ref: q.ref, id: q.id, title: q.title, column, role: role ?? null }, a, cx);
       const working = (fs?.working ?? []).map((w) => {
@@ -485,8 +497,9 @@ export default class MissionControl extends View {
         .bg(kind === "primary" ? t.accent : kind === "on" ? fg + "26" : fg + "14")
         .text_color(kind === "primary" ? t.accent_foreground : fg)
         .when(!enabled, (d) => d.opacity(0.45))
-        .when(enabled, (d) => d.cursor_pointer().hover((h) => (kind === "primary" ? h.opacity(0.85) : h.bg(fg + "1f")))
-          .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); action(cx); }))
+        .when(enabled, (d) => d.cursor_pointer().hover((h) => (kind === "primary" ? h.opacity(0.85) : h.bg(fg + "1f"))))
+        // Disabled too: a click on the button never selects the card under it.
+        .on_mouse_down("left", stop).on_click(buttonClick(enabled, action))
         .child(label);
       const mergeCard = (q) => {
         const pend = this.pending.get(q.ref), fail = this.failed.get(q.ref);
@@ -623,7 +636,7 @@ export default class MissionControl extends View {
               .child(v_flex().gap(6).pt(2)
                 .child(fact("Column", COLUMN_NAMES[sel.column] ?? sel.column))
                 .when(Boolean(d.task?.status), (el) => el.child(fact("Status", d.task.status, t.muted)))
-                .when(Boolean(role), (el) => el.child(fact("Role", role === "worker" ? "Worker" : role === "lead" ? "Lead" : role === "review" ? "Review" : role, t.muted)))
+                .when(Boolean(role), (el) => el.child(fact("Role", roleLabel(role), t.muted)))
                 .when(Boolean(branch), (el) => el.child(fact("Branch", branch, t.muted)))
                 .when(Boolean(stats), (el) => el.child(h_flex().gap(10).items_start()
                   .child(div().w(64).flex_none().text_size(12).text_color(t.muted).child("Changes"))
@@ -634,7 +647,12 @@ export default class MissionControl extends View {
               .when(Boolean(d.loading), (el) => el.child(shimmer(v_flex().gap(8).pt(4)
                 .child(bar(70, 7, fg + "14")).child(bar(280)).child(bar(240)).child(bar(180))
                 .child(div().h(6)).child(bar(80, 7, fg + "14")).child(bar(260)).child(bar(200)))))
-              .when(Boolean(d.error), (el) => el.child(div().text_size(12).text_color(t.blocked).child(d.error)))
+              .when(Boolean(d.error), (el) => el.child(h_flex().gap(10).items_center()
+                .child(div().flex_1().min_w(0).text_size(12).text_color(t.blocked).child(d.error))
+                .child(div().id("mc-detail-retry").h(24).px(10).flex().items_center().rounded(7).flex_none().cursor_pointer()
+                  .text_size(12).font_medium().bg(fg + "14").text_color(fg).hover((h) => h.bg(fg + "1f"))
+                  .on_mouse_down("left", stop).on_click((_e, cx) => this.loadDetail(sel.id, cx))
+                  .child("Retry"))))
               .when(Boolean(d.task), (el) => el
                 .child(v_flex().gap(6).child(label("Description"))
                   .child(div().text_size(12.5).text_color(description ? fg : t.dim).child(description ? (description.length > 700 ? description.slice(0, 699) + "…" : description) : "No description")))

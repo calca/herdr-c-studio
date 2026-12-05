@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createKanzo, curlFetch } from "../kanzo.js";
+import { createKanzo, curlFetch, timerSleep } from "../kanzo.js";
 
 const ok = (data) => ({ ok: true, status: 200, json: async () => data, text: async () => typeof data === "string" ? data : JSON.stringify(data) });
 const make = (fetch) => createKanzo({ base: "http://k", fetch });
@@ -250,4 +250,10 @@ test("mcp uses mcpFetch, not fetch, for the MCP session", async () => {
   await k.mcp("get_task", { id: "p#1" });
   assert.equal(restSeen.length, 0);
   assert.equal(mcpSeen.length, 4);
+});
+
+test("timerSleep resolves at once where setTimeout throws (Herdr)", async () => {
+  const real = globalThis.setTimeout;
+  globalThis.setTimeout = () => { throw new Error("`setTimeout` is not available in the shell"); };
+  try { await timerSleep(5000); } finally { globalThis.setTimeout = real; }
 });

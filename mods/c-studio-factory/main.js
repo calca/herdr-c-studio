@@ -39,6 +39,9 @@ export default class StudioFactory extends View {
     if (props()?.overlay) return this.initDialog(cx);
     this.leaderSince = null;
     this.prev = null; // the last board seen by this leader (ref -> task); null until seeded
+    // Kanzo's MCP DELETE cap waits on the step loop's async cx (set below); until then it doesn't wait.
+    this.loopCx = null;
+    this.sleep = (ms) => (this.loopCx ? this.loopCx.sleep(ms) : Promise.resolve());
     cx.spawn(async (c) => {
       for (;;) {
         this.lead(Date.now());
@@ -54,7 +57,7 @@ export default class StudioFactory extends View {
     this.lastStatus = null;
     this.hold = null;
     cx.spawn(async (c) => {
-      this.sleep = (ms) => c.sleep(ms);
+      this.loopCx = c;
       for (;;) {
         if (this.leading) await this.step();
         await c.sleep(TICK_MS);
