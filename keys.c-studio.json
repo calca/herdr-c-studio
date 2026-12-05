@@ -21,5 +21,8 @@
     "ctrl-cmd-p": "c-studio-tabs.pin",
     "ctrl-tab": "c-studio-tabs.switch",
     "ctrl-shift-tab": "c-studio-tabs.switch_back"
+  },
+  "layout:c-studio-mc": {
+    "cmd-n": "c-studio-mc.new-goal"
   }
 }

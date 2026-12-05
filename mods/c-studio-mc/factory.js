@@ -47,8 +47,9 @@ export function kanzoBase(configText) {
   const port = /^\s*port\s*=\s*(\d+)/m.exec(configText ?? "")?.[1] ?? "4242";
   return `http://localhost:${port}`;
 }
-// The board's own route for a task: #<project>/<id>.
-export const taskUrl = (base, project, id) => `${base.replace(/\/+$/, "")}/#${encodeURIComponent(project)}/${id}`;
+// The board's own routes: #<project> for a project, #<project>/<id> for a task.
+export const boardUrl = (base, project) => `${base.replace(/\/+$/, "")}/#${encodeURIComponent(project)}`;
+export const taskUrl = (base, project, id) => `${boardUrl(base, project)}/${id}`;
 
 // The factory's branch for a task (launch.js branchFor / leadBranchFor).
 export const branchName = (project, id, tags) => `factory/${project}-${(tags ?? []).includes("goal") ? "goal-" : ""}${id}`;
@@ -69,6 +70,10 @@ export const BOARD_COLUMNS = ["queue", "working", "merge", "needs"];
 // still there, else wherever it went; null once it has left the board (the panel closes).
 export function relocate(selected, status) {
   if (!selected) return null;
+  if (selected.column === "goal") {
+    const g = (status?.goals ?? []).find((x) => x.ref === selected.ref);
+    return g ? { ...selected, title: g.title ?? selected.title } : null;
+  }
   const at = (col) => (status?.[col] ?? []).filter((x) => x.ref === selected.ref);
   const pickIn = (col) => {
     const hits = at(col);
@@ -89,3 +94,37 @@ export const roleLabel = (role) => (role ? ROLES[role] ?? role : null);
 
 // What the detail panel says when Kanzo's answer is not a task.
 export const detailError = (status) => (status === 404 ? "Task not found" : "Kanzo didn't answer");
+
+// A space's color as the dock keeps it (shared "space.colors": a theme color name or #rrggbb, as
+// kit.js spaceColor), else the theme's accent.
+export const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
+export function spaceAccent(colors, space, theme, fallback) {
+  const key = space && space.name !== "~" ? colors?.[space.id] : null;
+  if (!key) return fallback;
+  if (key.startsWith("#")) return key.slice(0, 7);
+  return MARK[key] ?? theme?.[key]?.slice(0, 7) ?? fallback;
+}
+// Text on a colored fill: white unless the color is light.
+export function onColor(hex) {
+  const m = /^#?([0-9a-f]{6})/i.exec(hex ?? "");
+  if (!m) return "#ffffff";
+  const [r, g, b] = [0, 2, 4].map((i) => {
+    const c = parseInt(m[1].slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.45 ? "#1d1d1f" : "#ffffff";
+}
+
+// A goal's tasks (tagged g<id>), each with where it is: its board column, else its Kanzo status.
+const COLUMN_LABELS = { queue: "Queue", working: "Working", merge: "To merge", needs: "Needs you" };
+const STATUS_LABELS = { todo: "To do", doing: "Doing", review: "Review", done: "Done" };
+export function goalChildren(tasks, project, goalId, status) {
+  return (tasks ?? [])
+    .filter((t) => t.project === project && (t.tags ?? []).includes(`g${goalId}`))
+    .map((t) => {
+      const ref = `${t.project}#${t.id}`;
+      const col = BOARD_COLUMNS.find((c) => (status?.[c] ?? []).some((x) => x.ref === ref));
+      return { ref, id: t.id, title: t.title, done: t.status === "done", where: col ? COLUMN_LABELS[col] : STATUS_LABELS[t.status] ?? t.status };
+    })
+    .sort((a, b) => Number(a.done) - Number(b.done) || a.id - b.id);
+}

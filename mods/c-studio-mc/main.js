@@ -7,7 +7,7 @@ import { spaces, agents, panes, run, theme, shared, setShared, window, layoutOpt
 import { parsePrompt, keysFor } from "./prompt.js";
 import { withRequest, requestId, workingNote, needsNote, GOAL_WORDS, boardSig, worktreeFolder,
   PANEL_MIN_WIDTH, PANEL_WIDTH, clickAction, kanzoBase, taskUrl, branchName, plain, recentComments,
-  relocate, buttonClick, roleLabel, detailError } from "./factory.js";
+  relocate, buttonClick, roleLabel, detailError, boardUrl, spaceAccent, onColor, goalChildren } from "./factory.js";
 
 const SCOPE = "c-studio-mc.space";
 // The Factory (mods/c-studio-factory) runs its workers as agents; Mission Control is where it is watched.
@@ -95,7 +95,8 @@ export default class MissionControl extends View {
       for (;;) {
         const cmd = await nextCommand();
         if (cmd === "factory" || cmd === "agents") { setShared(VIEW, cmd); watch(); c.notify(); }
-        if (cmd === "new-goal") { setShared(VIEW, "factory"); watch(); this.openSheet(c); }
+        // ⌘N in this layout (keys.json layout:c-studio-mc; the global ⌘N would make a space).
+        if (cmd === "new-goal") { setShared(VIEW, "factory"); watch(); if (shared(FACTORY)?.space) this.openSheet(c); else c.notify(); }
       }
     });
     // The New goal sheet and the Send back field.
@@ -144,12 +145,13 @@ export default class MissionControl extends View {
     if (act === "kanzo") return this.openKanzo(card.id);
     if (this.selected?.ref === card.ref && this.selected?.column === card.column) return this.unselect(cx);
     this.selected = card;
-    if (!this.details.has(card.id)) this.loadDetail(card.id, cx);
+    if (!this.details.has(card.id)) this.loadDetail(card.id, cx, card.column === "goal");
     cx.notify();
   }
 
   // The task as Kanzo has it, for the panel (also its Retry).
-  loadDetail(id, cx) {
+  // A goal also reads the board, for its tasks.
+  loadDetail(id, cx, goal) {
     this.details.set(id, { loading: true });
     cx.spawn(async (c) => {
       let status = 0;
@@ -158,7 +160,9 @@ export default class MissionControl extends View {
         status = r.status;
         if (!r.ok) throw new Error(`Kanzo ${r.status}`);
         const d = await r.json();
-        if (this.details.has(id)) this.details.set(id, { task: d.task ?? {}, comments: recentComments(d.comments) });
+        let board = null;
+        if (goal) { try { board = (await (await fetch(`${this.kanzo}/api/board`)).json()).tasks ?? []; } catch { board = null; } }
+        if (this.details.has(id)) this.details.set(id, { task: d.task ?? {}, comments: recentComments(d.comments), board });
       } catch {
         if (this.details.has(id)) this.details.set(id, { error: detailError(status) });
       }
@@ -173,9 +177,10 @@ export default class MissionControl extends View {
     cx.notify();
   }
 
+  // The task in Kanzo's board, or the project's board when no id is given.
   openKanzo(id) {
     const project = (shared(FACTORY) ?? {}).spaces?.[shared(FACTORY)?.space]?.project;
-    if (project && id != null) exec("open", [taskUrl(this.kanzo, project, id)]).catch(() => {});
+    if (project) exec("open", [id != null ? taskUrl(this.kanzo, project, id) : boardUrl(this.kanzo, project)]).catch(() => {});
   }
 
   // The palette's New goal…, and the factory's answers to this view's requests.
@@ -335,7 +340,12 @@ export default class MissionControl extends View {
   render() {
     const stop = (_e, cx) => cx.stop_propagation();
     const fade = { duration: this.leaving ? OUT : 260, easing: "ease-out" };
-    const t = theme();
+    // The accent is the color of the factory project's space (this layout keeps the base theme);
+    // the theme's accent when there is no factory space or it has no color.
+    const base = theme();
+    const factorySpace = spaces().find((x) => x.id === shared(FACTORY)?.space);
+    const accent = spaceAccent(shared("space.colors"), factorySpace, base, base.accent.slice(0, 7));
+    const t = { ...base, accent, accent_foreground: accent === base.accent.slice(0, 7) ? base.accent_foreground : onColor(accent) };
     const scope = shared(SCOPE) ?? null;
     const all = spaces().filter((s) => s.name !== "~" || agents().some((a) => a.space === s.id));
     const list = agents().filter((a) => !scope || a.space === scope).sort((a, b) => b.seq - a.seq);
@@ -432,7 +442,7 @@ export default class MissionControl extends View {
       .child(svg("mods/workspace-chrome/settings.svg").size(15));
     // A board card; the one shown in the detail panel is lifted a little.
     const cardBase = (el, onClick, selected) => el.rounded(12)
-      .bg(selected ? fg + "14" : "#00000018").border(1).border_color(selected ? fg + "38" : fg + "14")
+      .bg(selected ? t.accent + "1a" : "#00000018").border(1).border_color(selected ? t.accent + "99" : fg + "14")
       .when(Boolean(onClick), (d) => d.cursor_pointer().hover((h) => h.bg(fg + "14")).on_mouse_down("left", stop).on_click((_e, cx) => onClick(cx)));
     const taskCard = (id, q, note, noteColor, onClick, lead, selected) => cardBase(v_flex().id(id).w_full().flex_none().px(12).py(10).gap(5), onClick, selected)
       .child(h_flex().gap(8).items_center()
@@ -532,9 +542,12 @@ export default class MissionControl extends View {
         const lead = sessions.find((x) => x.role === "lead" && x.goal === g.id);
         const a = lead ? agentOf.get(lead.terminal) : null;
         const frac = g.total ? Math.min(1, g.done / g.total) : 0;
+        // Like a card: the detail panel when it fits, else the goal in Kanzo.
+        const picked = isSel(g.ref, "goal");
         return h_flex().id(`mc-goal-${g.ref}`).h(30).pl(10).pr(12).gap(8).items_center().rounded(15).flex_none()
-          .bg(fg + "0d").border(1).border_color(fg + "14")
-          .when(Boolean(a), (d) => d.cursor_pointer().hover((h) => h.bg(fg + "14")).on_mouse_down("left", stop).on_click((_e, cx) => this.go(a, cx)))
+          .bg(picked ? t.accent + "1a" : fg + "0d").border(1).border_color(picked ? t.accent + "99" : fg + "14")
+          .cursor_pointer().hover((h) => h.bg(fg + "14")).on_mouse_down("left", stop)
+          .on_click((_e, cx) => this.pick({ ref: g.ref, id: g.id, title: g.title, column: "goal", role: "lead" }, null, cx))
           .child(dot(goalColor(g.state)))
           .child(div().max_w(220).truncate().text_size(12.5).font_medium().text_color(fg).child(g.title ?? g.ref))
           .child(div().w(60).h(4).flex_none().rounded(2).bg(fg + "1a").overflow_hidden()
@@ -601,12 +614,17 @@ export default class MissionControl extends View {
       const detailPanel = () => {
         const sel = this.selected;
         const d = this.details.get(sel.id) ?? { loading: true };
-        const live = (fs?.[sel.column] ?? []).find((x) => x.ref === sel.ref) ?? {};
-        const ses = sessions.find((x) => x.ref === sel.ref && (!sel.role || x.role === sel.role)) ?? null;
-        const agent = sel.column === "working" ? (live.terminal ? agentOf.get(live.terminal) : null) : agentFor(sel.ref);
+        const isGoal = sel.column === "goal";
+        const live = (fs?.[isGoal ? "goals" : sel.column] ?? []).find((x) => x.ref === sel.ref) ?? {};
+        const ses = isGoal
+          ? sessions.find((x) => x.role === "lead" && x.goal === sel.id) ?? null
+          : sessions.find((x) => x.ref === sel.ref && (!sel.role || x.role === sel.role)) ?? null;
+        const agent = isGoal ? (ses ? agentOf.get(ses.terminal) ?? null : null)
+          : sel.column === "working" ? (live.terminal ? agentOf.get(live.terminal) : null) : agentFor(sel.ref);
+        const children = isGoal && d.board ? goalChildren(d.board, project, sel.id, fs) : null;
         const tags = d.task?.tags ?? [];
-        const role = live.role ?? sel.role ?? ses?.role ?? (tags.includes("goal") ? "lead" : null);
-        const COLUMN_NAMES = { queue: "Queue", working: "Working", merge: "To merge", needs: "Needs you" };
+        const role = isGoal ? (ses ? "lead" : null) : live.role ?? sel.role ?? ses?.role ?? (tags.includes("goal") ? "lead" : null);
+        const COLUMN_NAMES = { queue: "Queue", working: "Working", merge: "To merge", needs: "Needs you", goal: "Goal" };
         const branch = ses?.branch ?? (sel.column === "working" || sel.column === "merge" ? branchName(project, sel.id, tags) : null);
         const stats = live.stats;
         const label = (text) => div().text_size(11).font_semibold().text_color(t.dim).child(text.toUpperCase());
@@ -635,7 +653,14 @@ export default class MissionControl extends View {
             .child(v_flex().id("mc-detail-body").flex_1().min_h(0).overflow_y_scroll().px(14).pb(12).gap(14)
               .child(v_flex().gap(6).pt(2)
                 .child(fact("Column", COLUMN_NAMES[sel.column] ?? sel.column))
-                .when(Boolean(d.task?.status), (el) => el.child(fact("Status", d.task.status, t.muted)))
+                .when(Boolean(d.task?.status) && !isGoal, (el) => el.child(fact("Status", d.task.status, t.muted)))
+                .when(isGoal && Boolean(live.state), (el) => el.child(fact("State", GOAL_WORDS[live.state] ?? live.state, t.muted)))
+                .when(isGoal && live.total != null, (el) => el.child(h_flex().gap(10).items_center()
+                  .child(div().w(64).flex_none().text_size(12).text_color(t.muted).child("Progress"))
+                  .child(div().w(90).h(4).flex_none().rounded(2).bg(fg + "1a").overflow_hidden()
+                    .child(div().h_full().w(Math.round(90 * (live.total ? Math.min(1, live.done / live.total) : 0))).rounded(2)
+                      .bg(live.state === "finished" ? t.done : t.accent)))
+                  .child(div().text_size(12).text_color(t.muted).child(`${live.done}/${live.total} done`))))
                 .when(Boolean(role), (el) => el.child(fact("Role", roleLabel(role), t.muted)))
                 .when(Boolean(branch), (el) => el.child(fact("Branch", branch, t.muted)))
                 .when(Boolean(stats), (el) => el.child(h_flex().gap(10).items_start()
@@ -651,11 +676,19 @@ export default class MissionControl extends View {
                 .child(div().flex_1().min_w(0).text_size(12).text_color(t.blocked).child(d.error))
                 .child(div().id("mc-detail-retry").h(24).px(10).flex().items_center().rounded(7).flex_none().cursor_pointer()
                   .text_size(12).font_medium().bg(fg + "14").text_color(fg).hover((h) => h.bg(fg + "1f"))
-                  .on_mouse_down("left", stop).on_click((_e, cx) => this.loadDetail(sel.id, cx))
+                  .on_mouse_down("left", stop).on_click((_e, cx) => this.loadDetail(sel.id, cx, isGoal))
                   .child("Retry"))))
               .when(Boolean(d.task), (el) => el
                 .child(v_flex().gap(6).child(label("Description"))
                   .child(div().text_size(12.5).text_color(description ? fg : t.dim).child(description ? (description.length > 700 ? description.slice(0, 699) + "…" : description) : "No description")))
+                .when(isGoal, (el) => el.child(v_flex().gap(6).child(label("Tasks"))
+                  .when(!children, (c) => c.child(div().text_size(12).text_color(t.dim).child("Couldn't read the board")))
+                  .when(Boolean(children) && !children.length, (c) => c.child(div().text_size(12).text_color(t.dim).child("No tasks yet: the lead plans them")))
+                  .children((children ?? []).map((c) => h_flex().id(`mc-detail-t-${c.id}`).gap(8).items_center().px(10).py(6).rounded(8).bg(fg + "0a")
+                    .child(c.done ? svg("mods/workspace-chrome/check.svg").size(12).flex_none().text_color(t.done) : div().size(8).mx(2).rounded(4).flex_none().border(1.5).border_color(t.muted))
+                    .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(c.done ? t.muted : fg).child(c.title))
+                    .child(div().flex_none().text_size(11.5).text_color(t.dim).child(`#${c.id}`))
+                    .child(div().flex_none().text_size(11.5).text_color(t.muted).child(c.where))))))
                 .child(v_flex().gap(8).child(label("Comments"))
                   .when(!d.comments.length, (c) => c.child(div().text_size(12).text_color(t.dim).child("No comments")))
                   .children(d.comments.map((c, i) => v_flex().id(`mc-detail-c-${i}`).gap(3).px(10).py(8).rounded(8).bg(fg + "0a")
@@ -676,6 +709,11 @@ export default class MissionControl extends View {
           .when(!headError, (el) => el.child(div().flex_1()))
           .child(newGoalBtn)
           .child(settingsBtn("mc-factory-settings"))
+          .child(div().id("mc-kanzo-board").size(28).flex_none().rounded(14).flex().items_center().justify_center().cursor_pointer()
+            .text_color(t.muted).hover((h) => h.bg(fg + "14").text_color(fg))
+            .on_mouse_down("left", stop).on_click(() => this.openKanzo(null))
+            .tooltip("Open Kanzo board")
+            .child(svg("mods/c-studio-mc/kanban.svg").size(15)))
           .child(sw))
         .when(loading, (el) => el.child(h_flex().id("mc-goals-skeleton").flex_none().px(20).py(10).gap(8).items_center()
           .border_b(1).border_color(fg + "14")

@@ -38,7 +38,8 @@ done
 python3 - "$SRC/keys.json" "$DEST/keys.c-studio.json" <<'PY'
 import json, sys
 src, dest = sys.argv[1:3]
-json.dump({"layout:c-studio": json.load(open(src))["layout:c-studio"]}, open(dest, "w"), indent=2)
+keys = json.load(open(src))
+json.dump({k: keys[k] for k in ("layout:c-studio", "layout:c-studio-mc") if k in keys}, open(dest, "w"), indent=2)
 PY
 
 cp "$HOME"/.copilot/hooks/herdr-status.{sh,json} "$DEST/hooks/copilot/"

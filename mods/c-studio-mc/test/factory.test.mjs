@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { withRequest, workingNote, needsNote, boardSig, worktreeFolder, clickAction, kanzoBase, taskUrl, branchName, recentComments, relocate, buttonClick, roleLabel, detailError } from "../factory.js";
+import { withRequest, workingNote, needsNote, boardSig, worktreeFolder, clickAction, kanzoBase, taskUrl, branchName, recentComments, relocate, buttonClick, roleLabel, detailError, boardUrl, spaceAccent, onColor, goalChildren } from "../factory.js";
 
 test("withRequest keeps the requests already there", () => {
   const theirs = { id: "a", kind: "merge", ref: "p#1" };
@@ -86,4 +86,35 @@ test("roleLabel and detailError", () => {
   assert.equal(roleLabel(null), null);
   assert.equal(detailError(404), "Task not found");
   assert.equal(detailError(0), "Kanzo didn't answer");
+});
+
+test("boardUrl is the project's route", () => {
+  assert.equal(boardUrl("http://localhost:4242", "factory-demo"), "http://localhost:4242/#factory-demo");
+});
+
+test("relocate keeps a goal while it is in the goals row", () => {
+  const sel = { ref: "p#9", id: 9, column: "goal" };
+  assert.equal(relocate(sel, { goals: [{ ref: "p#9", title: "G" }] }).column, "goal");
+  assert.equal(relocate(sel, { goals: [] }), null);
+});
+
+test("spaceAccent uses the space's color, else the accent; onColor keeps text readable", () => {
+  const sp = { id: "s1", name: "Work" };
+  assert.equal(spaceAccent({ s1: "ansi4" }, sp, {}, "#e3814f"), "#5b8def");
+  assert.equal(spaceAccent({ s1: "#123456" }, sp, {}, "#e3814f"), "#123456");
+  assert.equal(spaceAccent({}, sp, {}, "#e3814f"), "#e3814f");
+  assert.equal(spaceAccent({ s1: "ansi4" }, { id: "s1", name: "~" }, {}, "#e3814f"), "#e3814f");
+  assert.equal(spaceAccent({ s1: "ansi4" }, undefined, {}, "#e3814f"), "#e3814f");
+  assert.equal(onColor("#5b8def"), "#ffffff");
+  assert.equal(onColor("#f5d76e"), "#1d1d1f");
+});
+
+test("goalChildren lists the goal's tasks with their column or status", () => {
+  const tasks = [
+    { project: "p", id: 2, title: "A", status: "review", tags: ["merge", "g9"] },
+    { project: "p", id: 3, title: "B", status: "done", tags: ["g9"] },
+    { project: "p", id: 4, title: "C", status: "todo", tags: ["g10"] },
+    { project: "q", id: 5, title: "D", status: "todo", tags: ["g9"] },
+  ];
+  assert.deepEqual(goalChildren(tasks, "p", 9, { merge: [{ ref: "p#2" }] }).map((c) => [c.id, c.where]), [[2, "To merge"], [3, "Done"]]);
 });
