@@ -1,0 +1,61 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { withRequest, workingNote, needsNote, boardSig, worktreeFolder, clickAction, kanzoBase, taskUrl, branchName, recentComments } from "../factory.js";
+
+test("withRequest keeps the requests already there", () => {
+  const theirs = { id: "a", kind: "merge", ref: "p#1" };
+  assert.deepEqual(withRequest([theirs], { id: "b", kind: "goal" }), [theirs, { id: "b", kind: "goal" }]);
+  assert.deepEqual(withRequest(undefined, { id: "b" }), [{ id: "b" }]);
+});
+
+test("workingNote says the role and how long", () => {
+  const ago = () => "4m";
+  assert.equal(workingNote("lead", 1, ago), "lead · listening");
+  assert.equal(workingNote("worker", 1, ago), "worker · 4m");
+  assert.equal(workingNote("reviewer", null, ago), "reviewer · starting");
+});
+
+test("needsNote says who asks", () => {
+  assert.equal(needsNote({ from: "lead", goal: true, finished: true }), "goal finished");
+  assert.equal(needsNote({ from: "lead" }), "from the lead");
+  assert.equal(needsNote({ from: "factory", goal: true }), "from the factory");
+  assert.equal(needsNote({ from: "worker" }), "asks");
+});
+
+test("boardSig ignores counters and results, not the columns", () => {
+  const fs = { running: 1, results: {}, queue: [{ ref: "p#1" }], merge: [{ ref: "p#2", stats: { added: 1 } }] };
+  assert.equal(boardSig(fs), boardSig({ ...fs, running: 2, results: { x: { ok: false } } }));
+  assert.notEqual(boardSig(fs), boardSig({ ...fs, merge: [] }));
+});
+
+test("worktreeFolder matches the factory's worktree path", () => {
+  assert.equal(worktreeFolder({ directory: undefined, home: "/Users/me", repo: "/Users/me/dev/demo/", project: "demo", id: 7 }),
+    "/Users/me/.herdr/worktrees/demo/factory-demo-7");
+  assert.equal(worktreeFolder({ directory: "/w/", home: "/h", repo: "/r/app", project: "p", id: 3 }), "/w/app/factory-p-3");
+});
+
+test("clickAction opens the panel when wide, else the session, else Kanzo", () => {
+  assert.equal(clickAction({ width: 1600, agent: null }), "panel");
+  assert.equal(clickAction({ width: 1100, agent: { address: "t1" } }), "session");
+  assert.equal(clickAction({ width: 1100, agent: null }), "kanzo");
+  assert.equal(clickAction({ width: undefined, agent: null }), "kanzo");
+});
+
+test("kanzoBase reads the port and taskUrl uses the board's route", () => {
+  assert.equal(kanzoBase('# x\nport = 5151\nlisten = "127.0.0.1"'), "http://localhost:5151");
+  assert.equal(kanzoBase(null), "http://localhost:4242");
+  assert.equal(taskUrl("http://localhost:4242/", "factory-demo", 29), "http://localhost:4242/#factory-demo/29");
+});
+
+test("branchName matches worker and lead branches", () => {
+  assert.equal(branchName("demo", 7, []), "factory/demo-7");
+  assert.equal(branchName("demo", 33, ["goal"]), "factory/demo-goal-33");
+});
+
+test("recentComments are newest first, few and short", () => {
+  const list = [1, 2, 3, 4].map((i) => ({ author: `a${i}`, body: `c${i}`, created_at: `t${i}` }));
+  assert.deepEqual(recentComments(list).map((c) => c.body), ["c4", "c3", "c2"]);
+  const long = recentComments([{ body: "x".repeat(400) }], 3, 10)[0].body;
+  assert.equal(long.length, 10);
+  assert.ok(long.endsWith("…"));
+});

@@ -35,7 +35,8 @@ export const findTab = (panes, terminal) => panes.find((p) => p.terminal === ter
 export function buildStatus({ on, sessions, cap, tasks, error, stats, summaries, results }) {
   const board = boardOf(tasks, sessions, stats, summaries);
   return {
-    on: !!on, running: (sessions ?? []).length, cap, error: error ?? null, ...board,
+    // `loaded`: built from a real board read (Mission Control shows a skeleton until then).
+    on: !!on, running: (sessions ?? []).length, cap, error: error ?? null, loaded: Array.isArray(tasks), ...board,
     goals: goalsOf(tasks), leadCap: leadCap(cap), results: results ?? {},
   };
 }

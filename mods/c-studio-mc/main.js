@@ -2,9 +2,11 @@
 // It is a layout of its own (layouts/c-studio-mc.json), so the dock and the
 // terminals step aside and the window glass shows behind the cards.
 import { View, div, svg, image } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
-import { spaces, agents, panes, run, theme, shared, setShared, window, layoutOptions, settings, hc, openOverlay, nextCommand } from "herdr";
+import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
+import { spaces, agents, panes, run, theme, shared, setShared, window, layoutOptions, settings, hc, openOverlay, nextCommand, home, exec, readTextFile } from "herdr";
 import { parsePrompt, keysFor } from "./prompt.js";
+import { withRequest, requestId, workingNote, needsNote, GOAL_WORDS, boardSig, worktreeFolder,
+  PANEL_MIN_WIDTH, PANEL_WIDTH, clickAction, kanzoBase, taskUrl, branchName, plain, recentComments } from "./factory.js";
 
 const SCOPE = "c-studio-mc.space";
 // The Factory (mods/c-studio-factory) runs its workers as agents; Mission Control is where it is watched.
@@ -12,6 +14,11 @@ const FACTORY = "c-studio-factory";
 const FACTORY_SESSIONS = "c-studio-factory.sessions";
 const FACTORY_STATUS = "c-studio-factory.status";
 const VIEW = "c-studio-mc.view";
+// Requests to the factory (goal, merge, sendback) and its answers, by request id.
+const REQUESTS = "c-studio-factory.requests";
+const RESULTS = "c-studio-factory.results";
+// A timestamp: the palette asks for the New goal sheet.
+const NEW_GOAL = "c-studio-mc.newGoal";
 // While the Factory view is on screen the factory keeps its board fresh, even when it is off.
 const WATCHING = "c-studio-mc.watching";
 const OUT = 180;
@@ -58,6 +65,9 @@ function ago(ms) {
   return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
 }
 
+// The board's first read can take a while; until then the Factory view shows a skeleton.
+const FIRST_LOAD_MS = 15000;
+
 export default class MissionControl extends View {
   init(_props, cx) {
     this.handle = cx.focus_handle();
@@ -84,8 +94,182 @@ export default class MissionControl extends View {
       for (;;) {
         const cmd = await nextCommand();
         if (cmd === "factory" || cmd === "agents") { setShared(VIEW, cmd); watch(); c.notify(); }
+        if (cmd === "new-goal") { setShared(VIEW, "factory"); watch(); this.openSheet(c); }
       }
     });
+    // The New goal sheet and the Send back field.
+    this.sheet = false;
+    this.typing = 0;
+    this.draft = { title: "", description: "", comment: "" };
+    this.goalTitle = InputState.new({ placeholder: "Title" });
+    this.goalDesc = TextareaState.new({ placeholder: "Description", rows: 6 });
+    this.backInput = InputState.new({ placeholder: "What should change?" });
+    this.sendBack = null;
+    const typing = (state) => {
+      state.on("focus", () => { this.typing++; });
+      state.on("blur", () => { this.typing = Math.max(0, this.typing - 1); });
+    };
+    [this.goalTitle, this.goalDesc, this.backInput].forEach(typing);
+    this.goalTitle.on("change", (_e, c) => { this.draft.title = this.goalTitle.value(); c.notify(); });
+    this.goalDesc.on("change", (_e, c) => { this.draft.description = this.goalDesc.value(); });
+    this.backInput.on("change", (_e, c) => { this.draft.comment = this.backInput.value(); c.notify(); });
+    this.goalTitle.on("submit", (e, c) => (e.secondary ? this.submitGoal(c) : this.goalDesc.focus()));
+    this.goalDesc.on("submit", (e, c) => { if (e.secondary) this.submitGoal(c); });
+    this.backInput.on("submit", (_e, c) => this.submitSendBack(c));
+    // Requests sent from here, by ref (or "goal"), until the factory answers them.
+    this.pending = new Map();
+    this.failed = new Map();
+    this.goalError = null;
+    this.newGoalSeen = 0;
+    cx.timer.every(300, (c) => this.poll(c));
+    // The card picked for the detail panel, and each task's detail while the panel is open.
+    this.selected = null;
+    this.details = new Map();
+    this.width = 0;
+    this.kanzo = kanzoBase(null);
+    readTextFile(home() + "/kanzo/config.toml").then((text) => { this.kanzo = kanzoBase(text); }).catch(() => {});
+    this.firstLoaded = Boolean(shared(FACTORY_STATUS)?.loaded);
+    cx.timer.after(FIRST_LOAD_MS, (c) => { if (!this.firstLoaded) { this.firstLoaded = true; c.notify(); } });
+    // System Settings › Accessibility › Reduce motion stills the skeleton's shimmer.
+    this.still = false;
+    exec("defaults", ["read", "com.apple.universalaccess", "reduceMotion"])
+      .then((r) => { if (String(r?.stdout ?? "").trim() === "1") { this.still = true; cx.notify(); } }).catch(() => {});
+  }
+
+  // A card click: the detail panel when there is room, else the agent at work, else the task in Kanzo.
+  pick(card, agent, cx) {
+    const act = clickAction({ width: this.width, agent });
+    if (act === "session") return this.go(agent, cx);
+    if (act === "kanzo") return this.openKanzo(card.id);
+    if (this.selected?.ref === card.ref && this.selected?.column === card.column) return this.unselect(cx);
+    this.selected = card;
+    if (!this.details.has(card.id)) {
+      this.details.set(card.id, { loading: true });
+      cx.spawn(async (c) => {
+        try {
+          const r = await fetch(`${this.kanzo}/api/tasks/${card.id}`);
+          if (!r.ok) throw new Error(`Kanzo ${r.status}`);
+          const d = await r.json();
+          if (this.details.has(card.id)) this.details.set(card.id, { task: d.task ?? {}, comments: recentComments(d.comments) });
+        } catch (e) {
+          if (this.details.has(card.id)) this.details.set(card.id, { error: "Kanzo didn't answer" });
+        }
+        c.notify();
+      });
+    }
+    cx.notify();
+  }
+
+  unselect(cx) {
+    this.selected = null;
+    this.details.clear();
+    cx.notify();
+  }
+
+  openKanzo(id) {
+    const project = (shared(FACTORY) ?? {}).spaces?.[shared(FACTORY)?.space]?.project;
+    if (project && id != null) exec("open", [taskUrl(this.kanzo, project, id)]).catch(() => {});
+  }
+
+  // The palette's New goal…, and the factory's answers to this view's requests.
+  poll(c) {
+    const at = shared(NEW_GOAL) ?? 0;
+    if (at > this.newGoalSeen && Date.now() - at < 10000) {
+      this.newGoalSeen = at;
+      if (shared(FACTORY)?.space) { setShared(VIEW, "factory"); this.openSheet(c); }
+    }
+    if (!this.pending.size) return;
+    const results = shared(RESULTS) ?? {};
+    for (const [key, p] of this.pending) {
+      const r = results[p.id];
+      if (!r) continue;
+      this.pending.delete(key);
+      if (p.kind === "goal") this.goalError = r.ok ? null : r.error ?? "The goal wasn't created";
+      else if (p.kind === "merge" && !r.ok) this.failed.set(key, { error: r.error ?? "Merge failed", sig: boardSig(shared(FACTORY_STATUS)) });
+      else if (!r.ok) this.failed.set(key, { error: r.error ?? "Send back failed", sig: boardSig(shared(FACTORY_STATUS)), sendback: true });
+      c.notify();
+    }
+  }
+
+  request(req) {
+    const id = requestId();
+    setShared(REQUESTS, withRequest(shared(REQUESTS), { id, ...req, at: Date.now() }));
+    return id;
+  }
+
+  openSheet(cx) {
+    if (this.leaving) return;
+    this.sheet = true;
+    this.goalError = null;
+    this.draft.title = this.draft.description = "";
+    this.goalTitle.set_value("");
+    this.goalDesc.set_value("");
+    this.goalTitle.focus();
+    cx.timer.after(40, () => { if (this.sheet) this.goalTitle.focus(); });
+    cx.notify();
+  }
+
+  closeSheet(cx) {
+    this.sheet = false;
+    this.goalTitle.blur();
+    this.goalDesc.blur();
+    this.handle.focus();
+    cx.notify();
+  }
+
+  submitGoal(cx) {
+    const title = this.goalTitle.value().trim();
+    if (!title) return;
+    const id = this.request({ kind: "goal", title, description: this.goalDesc.value().trim() });
+    this.pending.set("goal", { id, kind: "goal" });
+    this.goalError = null;
+    this.closeSheet(cx);
+  }
+
+  merge(q, cx) {
+    if (this.pending.has(q.ref)) return;
+    this.failed.delete(q.ref);
+    this.pending.set(q.ref, { id: this.request({ kind: "merge", ref: q.ref }), kind: "merge" });
+    cx.notify();
+  }
+
+  toggleSendBack(q, cx) {
+    if (this.sendBack === q.ref) {
+      this.sendBack = null;
+      this.backInput.blur();
+      this.handle.focus();
+    } else {
+      this.sendBack = q.ref;
+      this.draft.comment = "";
+      this.backInput.set_value("");
+      this.backInput.focus();
+    }
+    cx.notify();
+  }
+
+  submitSendBack(cx) {
+    const ref = this.sendBack, comment = this.backInput.value().trim();
+    if (!ref || !comment || this.pending.has(ref)) return;
+    this.failed.delete(ref);
+    this.pending.set(ref, { id: this.request({ kind: "sendback", ref, comment }), kind: "sendback" });
+    this.sendBack = null;
+    this.backInput.blur();
+    this.handle.focus();
+    cx.notify();
+  }
+
+  // The task's worker or reviewer tab when it has one, else its worktree in a new tab.
+  changes(q, cx) {
+    const s = (shared(FACTORY_SESSIONS) ?? []).find((x) => x.ref === q.ref && x.role !== "lead");
+    const a = s && agents().find((x) => x.address === s.terminal);
+    if (a) return this.go(a, cx);
+    const store = shared(FACTORY) ?? {};
+    const repo = spaces().find((x) => x.id === store.space)?.folder;
+    const project = store.spaces?.[store.space]?.project;
+    if (!repo || !project) return;
+    const folder = s?.worktree ?? worktreeFolder({ directory: settings()?.worktrees?.directory, home: home(), repo, project, id: q.id });
+    run("tab.new", { space: store.space, folder });
+    this.close(cx);
   }
 
   // The question on screen of each agent that needs you (its menu may draw a moment after the state).
@@ -239,9 +423,11 @@ export default class MissionControl extends View {
       .on_mouse_down("left", stop).on_click(() => openOverlay({ mod: FACTORY, kind: "dialog", width: 460, height: 440 }))
       .tooltip("Factory settings")
       .child(svg("mods/workspace-chrome/settings.svg").size(15));
-    const taskCard = (id, q, note, noteColor, onClick, lead) => v_flex().id(id).w_full().flex_none().px(12).py(10).gap(5).rounded(12)
-      .bg("#00000018").border(1).border_color(fg + "14")
-      .when(Boolean(onClick), (d) => d.cursor_pointer().hover((h) => h.bg(fg + "14")).on_mouse_down("left", stop).on_click((_e, cx) => onClick(cx)))
+    // A board card; the one shown in the detail panel is lifted a little.
+    const cardBase = (el, onClick, selected) => el.rounded(12)
+      .bg(selected ? fg + "14" : "#00000018").border(1).border_color(selected ? fg + "38" : fg + "14")
+      .when(Boolean(onClick), (d) => d.cursor_pointer().hover((h) => h.bg(fg + "14")).on_mouse_down("left", stop).on_click((_e, cx) => onClick(cx)));
+    const taskCard = (id, q, note, noteColor, onClick, lead, selected) => cardBase(v_flex().id(id).w_full().flex_none().px(12).py(10).gap(5), onClick, selected)
       .child(h_flex().gap(8).items_center()
         .when(Boolean(lead), (el) => el.child(lead))
         .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().text_color(fg).child(q.title ?? q.ref))
@@ -265,40 +451,236 @@ export default class MissionControl extends View {
       }
       const on = Boolean(store.on);
       const spaceName = spaces().find((x) => x.id === store.space)?.name;
-      const line = !on ? "Off" : `${fs?.running ?? 0} of ${fs?.cap ?? 0} agents`;
+      const agentsLine = !on ? "Off" : `${fs?.running ?? 0} of ${fs?.cap ?? 0} agents`;
       const sw = div().id("mc-factory-switch").w(34).h(20).p(2).flex_none().flex().items_center().rounded(10).cursor_pointer()
         .bg(on ? t.accent : fg + "26").when(on, (d) => d.justify_end())
         .on_mouse_down("left", stop).on_click((_e, cx) => { setShared(FACTORY, { ...store, on: !on }); cx.notify(); })
         .child(div().size(16).rounded(8).bg("#ffffff"));
-      const doing = new Map((fs?.doing ?? []).map((q) => [q.ref, q]));
       const agentOf = new Map(agents().map((a) => [a.address, a]));
       const sessions = shared(FACTORY_SESSIONS) ?? [];
-      const working = sessions.map((x) => {
-        const a = agentOf.get(x.terminal);
-        const q = doing.get(x.ref) ?? { ref: x.ref, id: x.id, title: null };
+      const sessionOf = (ref, role) => sessions.find((x) => x.ref === ref && x.role === role);
+      // Card clicks: the detail panel when it fits, else the agent's session, else Kanzo.
+      const wide = this.width >= PANEL_MIN_WIDTH;
+      const agentFor = (ref) => {
+        const x = sessions.find((y) => y.ref === ref && y.role !== "lead" && agentOf.has(y.terminal)) ?? sessions.find((y) => y.ref === ref && agentOf.has(y.terminal));
+        return x ? agentOf.get(x.terminal) : null;
+      };
+      const isSel = (ref, column) => wide && this.selected?.ref === ref && this.selected?.column === column;
+      const pickOf = (q, column, a, role) => (cx) => this.pick({ ref: q.ref, id: q.id, title: q.title, column, role: role ?? null }, a, cx);
+      const working = (fs?.working ?? []).map((w) => {
+        const a = w.terminal ? agentOf.get(w.terminal) : null;
         const st = a?.status ?? "working";
-        return taskCard(`mc-w-${x.ref}`, q, `${x.branch}${a ? ` · ${ago(a.since)}` : " · starting"}`, null,
-          a ? (cx) => this.go(a, cx) : null, mark(st, 7));
+        return taskCard(`mc-w-${w.ref}-${w.role}`, w, workingNote(w.role, sessionOf(w.ref, w.role)?.started, ago), null,
+          pickOf(w, "working", a, w.role), mark(st, 7), isSel(w.ref, "working"));
       });
       const ring = (color) => div().size(8).rounded(4).flex_none().border(1.5).border_color(color);
       const waitsOn = (q) => `waits on ${q.waiting.map((w) => `#${w}`).join(", ")}`;
-      return v_flex().flex_1().min_h(0)
+      const dot = (color) => div().size(8).rounded(4).flex_none().bg(color);
+      const sig = boardSig(fs);
+      for (const [ref, f] of this.failed) if (f.sig !== sig) this.failed.delete(ref);
+
+      // Small buttons on a To merge card.
+      const btn = (id, label, kind, enabled, action) => div().id(id).h(24).px(10).flex().items_center().rounded(7).flex_none()
+        .text_size(12).font_medium()
+        .bg(kind === "primary" ? t.accent : kind === "on" ? fg + "26" : fg + "14")
+        .text_color(kind === "primary" ? t.accent_foreground : fg)
+        .when(!enabled, (d) => d.opacity(0.45))
+        .when(enabled, (d) => d.cursor_pointer().hover((h) => (kind === "primary" ? h.opacity(0.85) : h.bg(fg + "1f")))
+          .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); action(cx); }))
+        .child(label);
+      const mergeCard = (q) => {
+        const pend = this.pending.get(q.ref), fail = this.failed.get(q.ref);
+        const open = this.sendBack === q.ref;
+        const note = pend ? (pend.kind === "merge" ? "Merging…" : "Sending back…") : fail?.error ?? null;
+        return cardBase(v_flex().id(`mc-m-${q.ref}`).w_full().flex_none().px(12).py(10).gap(6), pickOf(q, "merge", agentFor(q.ref)), isSel(q.ref, "merge"))
+          .child(h_flex().gap(8).items_center()
+            .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().text_color(fg).child(q.title ?? q.ref))
+            .child(div().flex_none().text_size(11.5).font_medium().text_color(t.dim).child(`#${q.id}`)))
+          .when(Boolean(q.summary), (el) => el.child(div().truncate().text_size(11.5).text_color(t.muted).child(plain(q.summary))))
+          .when(Boolean(q.stats), (el) => el.child(h_flex().gap(6).items_center().text_size(11.5).font_medium()
+            .child(div().text_color(t.done).child(`+${q.stats.added}`))
+            .child(div().text_color(t.blocked).child(`−${q.stats.removed}`))))
+          .when(Boolean(note), (el) => el.child(div().truncate().text_size(11.5).text_color(fail && !pend ? t.blocked : t.dim).child(note)))
+          .child(h_flex().mt(2).gap(6).items_center()
+            .child(btn(`mc-merge-${q.ref}`, "Merge", "primary", !pend && !(fail && !fail.sendback), (cx) => this.merge(q, cx)))
+            .child(btn(`mc-changes-${q.ref}`, "Changes", null, true, (cx) => this.changes(q, cx)))
+            .child(btn(`mc-back-${q.ref}`, "Send back", open ? "on" : null, !pend, (cx) => this.toggleSendBack(q, cx))))
+          .when(open, (el) => el.child(h_flex().gap(6).items_center()
+            .child(div().id(`mc-back-field-${q.ref}`).flex_1().min_w(0).h(28).px(8).flex().items_center().rounded(7)
+              .bg(fg + "0f").border(1).border_color(fg + "1f").cursor_text().on_mouse_down("left", stop).on_click((_e, cx) => cx.stop_propagation())
+              .child(Input.new(this.backInput).w_full().text_size(12)))
+            .child(btn(`mc-send-${q.ref}`, "Send", "primary", Boolean(this.draft.comment.trim()), (cx) => this.submitSendBack(cx)))));
+      };
+
+      // Goals: one pill each, with how many of its tasks are done.
+      const goals = fs?.goals ?? [];
+      const goalColor = (st) => (st === "running" ? t.accent : st === "waiting" ? t.blocked : st === "finished" ? t.done : t.muted);
+      const goalPill = (g) => {
+        const lead = sessions.find((x) => x.role === "lead" && x.goal === g.id);
+        const a = lead ? agentOf.get(lead.terminal) : null;
+        const frac = g.total ? Math.min(1, g.done / g.total) : 0;
+        return h_flex().id(`mc-goal-${g.ref}`).h(30).pl(10).pr(12).gap(8).items_center().rounded(15).flex_none()
+          .bg(fg + "0d").border(1).border_color(fg + "14")
+          .when(Boolean(a), (d) => d.cursor_pointer().hover((h) => h.bg(fg + "14")).on_mouse_down("left", stop).on_click((_e, cx) => this.go(a, cx)))
+          .child(dot(goalColor(g.state)))
+          .child(div().max_w(220).truncate().text_size(12.5).font_medium().text_color(fg).child(g.title ?? g.ref))
+          .child(div().w(60).h(4).flex_none().rounded(2).bg(fg + "1a").overflow_hidden()
+            .child(div().h_full().w(Math.round(60 * frac)).rounded(2).bg(g.state === "finished" ? t.done : t.accent)))
+          .child(div().flex_none().text_size(11.5).text_color(t.muted).child(`${g.done}/${g.total}`))
+          .child(div().flex_none().text_size(11.5).text_color(g.state === "queued" ? t.dim : goalColor(g.state)).child(GOAL_WORDS[g.state] ?? g.state));
+      };
+
+      const newGoalBtn = h_flex().id("mc-new-goal").h(28).pl(9).pr(12).gap(5).flex_none().items_center().rounded(14).cursor_pointer()
+        .bg(fg + "0f").text_size(12.5).font_medium().text_color(t.muted).hover((h) => h.bg(fg + "1a").text_color(fg))
+        .on_mouse_down("left", stop).on_click((_e, cx) => this.openSheet(cx))
+        .tooltip("New goal  ⌘N")
+        .child(svg("mods/workspace-chrome/plus.svg").size(13)).child("New goal");
+      const headError = fs?.error ?? this.goalError;
+
+      // The New goal sheet: a card over the board, like the settings sheet.
+      const leadCap = fs?.leadCap ?? 1;
+      const canStart = Boolean(this.draft.title.trim());
+      const line = fg + "12";
+      const sheetBtn = (id, label, primary, enabled, action) => div().id(id).h(28).px(14).flex().items_center().rounded(7)
+        .text_size(13).font_medium().bg(primary ? t.accent : t.raised).text_color(primary ? t.accent_foreground : fg)
+        .when(!enabled, (d) => d.opacity(0.45))
+        .when(enabled, (d) => d.cursor_pointer().hover((h) => h.opacity(0.85)).on_mouse_down("left", stop).on_click((_e, cx) => action(cx)))
+        .child(label);
+      const sheet = () => div().id("mc-sheet").absolute().inset_0().flex().items_center().justify_center().bg("#00000033")
+        .on_mouse_down("left", stop)
+        .child(v_flex().id("mc-sheet-card").w(460).p(20).gap(14).rounded(12).bg(t.popover.slice(0, 7) + "eb")
+          .border(1).border_color(fg + "1a").shadow_lg()
+          .child(v_flex().gap(3)
+            .child(div().text_size(15).font_semibold().text_color(fg).child("New goal"))
+            .child(div().text_size(12.5).text_color(t.muted).child(project ?? "")))
+          .child(v_flex().id("mc-sheet-form").rounded(10).bg(fg + "0a").border(1).border_color(line)
+            .child(h_flex().id("mc-sheet-title").h(42).px(14).items_center().border_b(1).border_color(line).cursor_text()
+              .child(Input.new(this.goalTitle).w_full().text_size(13)))
+            .child(div().id("mc-sheet-desc").px(14).py(10).cursor_text()
+              .child(Textarea.new(this.goalDesc).w_full().text_size(13))))
+          .child(h_flex().gap(10).items_center()
+            .child(div().flex_1().min_w(0).text_size(12).text_color(leadCap === 0 ? t.blocked : t.muted)
+              .child(leadCap === 0 ? "A goal needs at least 2 agents" : "Starts when an agent is free"))
+            .child(sheetBtn("mc-sheet-cancel", "Cancel", false, true, (cx) => this.closeSheet(cx)))
+            .child(sheetBtn("mc-sheet-start", "Start goal", true, canStart, (cx) => this.submitGoal(cx)))));
+
+      // Until the first board read: the board's shape, gently breathing (still with Reduce motion).
+      if (fs?.loaded || fs?.error) this.firstLoaded = true;
+      const loading = !this.firstLoaded;
+      const shimmer = (el) => (this.still ? el.opacity(0.7) : el.loop("opacity", { from: 0.45, to: 0.9, period: 1600 }));
+      const bar = (w, h = 9, color) => div().w(w).h(h).flex_none().rounded(h / 2).bg(color ?? fg + "1a");
+      const ghostCard = (i, lines) => v_flex().id(`mc-ghost-${i}`).w_full().flex_none().px(12).py(12).gap(8).rounded(12)
+        .bg("#00000014").border(1).border_color(fg + "0f")
+        .child(h_flex().gap(8).items_center().child(bar(lines[0])).child(div().flex_1()).child(bar(22)))
+        .when(lines.length > 1, (d) => d.child(bar(lines[1], 7, fg + "12")));
+      const SKELETON = [
+        ["queue", "Queue", ring(t.muted), [[150, 90], [120, 70], [170]]],
+        ["working", "Working", dot(fg + "26"), [[140, 100], [110, 80]]],
+        ["merge", "To merge", dot(fg + "26"), [[160, 60], [130, 90]]],
+        ["needs", "Needs you", dot(fg + "26"), [[120, 110]]],
+      ];
+      const skeletonBoard = () => h_flex().id("mc-board-skeleton").flex_1().min_w(0).px(20).py(18).gap(16).items_start()
+        .children(SKELETON.map(([key, label, d, cards]) => v_flex().id(`mc-sk-${key}`).flex_1().min_w(0).gap(10)
+          .child(h_flex().gap(8).items_center().child(d).child(div().text_size(12).font_semibold().text_color(t.dim).child(label.toUpperCase())))
+          .child(shimmer(v_flex().gap(8).children(cards.map((lines, i) => ghostCard(`${key}-${i}`, lines)))))));
+
+      // The detail panel: the selected task as Kanzo has it, and where to go next.
+      const detailPanel = () => {
+        const sel = this.selected;
+        const d = this.details.get(sel.id) ?? { loading: true };
+        const live = (fs?.[sel.column] ?? []).find((x) => x.ref === sel.ref) ?? {};
+        const ses = sessions.find((x) => x.ref === sel.ref && (!sel.role || x.role === sel.role)) ?? null;
+        const agent = sel.column === "working" ? (live.terminal ? agentOf.get(live.terminal) : null) : agentFor(sel.ref);
+        const tags = d.task?.tags ?? [];
+        const role = live.role ?? sel.role ?? ses?.role ?? (tags.includes("goal") ? "lead" : null);
+        const COLUMN_NAMES = { queue: "Queue", working: "Working", merge: "To merge", needs: "Needs you" };
+        const branch = ses?.branch ?? (sel.column === "working" || sel.column === "merge" ? branchName(project, sel.id, tags) : null);
+        const stats = live.stats;
+        const label = (text) => div().text_size(11).font_semibold().text_color(t.dim).child(text.toUpperCase());
+        const fact = (k, v, color) => h_flex().gap(10).items_start()
+          .child(div().w(64).flex_none().text_size(12).text_color(t.muted).child(k))
+          .child(div().flex_1().min_w(0).text_size(12).text_color(color ?? fg).child(v));
+        const action = (id, text, primary, onClick) => div().id(id).h(28).px(12).flex().items_center().justify_center().rounded(7).flex_1()
+          .text_size(12.5).font_medium().cursor_pointer()
+          .bg(primary ? t.accent : fg + "14").text_color(primary ? t.accent_foreground : fg)
+          .hover((h) => (primary ? h.opacity(0.85) : h.bg(fg + "1f")))
+          .on_mouse_down("left", stop).on_click((_e, cx) => onClick(cx))
+          .child(text);
+        const when = (iso) => { const ms = Date.parse(iso ?? ""); return Number.isNaN(ms) ? "" : ago(ms); };
+        const description = plain(d.task?.description);
+        return v_flex().id("mc-detail").w(PANEL_WIDTH).flex_none().h_full().pt(18).pb(18).pr(20)
+          .child(v_flex().id("mc-detail-card").flex_1().min_h(0).rounded(12).bg("#00000018").border(1).border_color(fg + "14")
+            .on_mouse_down("left", stop)
+            .child(h_flex().px(14).pt(12).pb(10).gap(8).items_start()
+              .child(v_flex().flex_1().min_w(0).gap(3)
+                .child(div().text_size(14).font_semibold().text_color(fg).child(d.task?.title ?? sel.title ?? sel.ref))
+                .child(div().text_size(12).text_color(t.muted).child(sel.ref)))
+              .child(div().id("mc-detail-close").size(24).flex_none().rounded(12).flex().items_center().justify_center().cursor_pointer()
+                .text_color(t.muted).hover((h) => h.bg(fg + "14").text_color(fg))
+                .on_mouse_down("left", stop).on_click((_e, cx) => this.unselect(cx)).tooltip("Close  esc")
+                .child(svg("mods/workspace-chrome/x.svg").size(13))))
+            .child(v_flex().id("mc-detail-body").flex_1().min_h(0).overflow_y_scroll().px(14).pb(12).gap(14)
+              .child(v_flex().gap(6).pt(2)
+                .child(fact("Column", COLUMN_NAMES[sel.column] ?? sel.column))
+                .when(Boolean(d.task?.status), (el) => el.child(fact("Status", d.task.status, t.muted)))
+                .when(Boolean(role), (el) => el.child(fact("Role", role === "worker" ? "Worker" : role === "lead" ? "Lead" : role === "review" ? "Review" : role, t.muted)))
+                .when(Boolean(branch), (el) => el.child(fact("Branch", branch, t.muted)))
+                .when(Boolean(stats), (el) => el.child(h_flex().gap(10).items_start()
+                  .child(div().w(64).flex_none().text_size(12).text_color(t.muted).child("Changes"))
+                  .child(h_flex().gap(6).text_size(12).font_medium()
+                    .child(div().text_color(t.done).child(`+${stats.added}`))
+                    .child(div().text_color(t.blocked).child(`−${stats.removed}`))
+                    .child(div().font_normal().text_color(t.muted).child(`${stats.files} file${stats.files === 1 ? "" : "s"}`))))))
+              .when(Boolean(d.loading), (el) => el.child(shimmer(v_flex().gap(8).pt(4)
+                .child(bar(70, 7, fg + "14")).child(bar(280)).child(bar(240)).child(bar(180))
+                .child(div().h(6)).child(bar(80, 7, fg + "14")).child(bar(260)).child(bar(200)))))
+              .when(Boolean(d.error), (el) => el.child(div().text_size(12).text_color(t.blocked).child(d.error)))
+              .when(Boolean(d.task), (el) => el
+                .child(v_flex().gap(6).child(label("Description"))
+                  .child(div().text_size(12.5).text_color(description ? fg : t.dim).child(description ? (description.length > 700 ? description.slice(0, 699) + "…" : description) : "No description")))
+                .child(v_flex().gap(8).child(label("Comments"))
+                  .when(!d.comments.length, (c) => c.child(div().text_size(12).text_color(t.dim).child("No comments")))
+                  .children(d.comments.map((c, i) => v_flex().id(`mc-detail-c-${i}`).gap(3).px(10).py(8).rounded(8).bg(fg + "0a")
+                    .child(h_flex().gap(6).text_size(11.5)
+                      .child(div().font_medium().text_color(t.muted).child(c.author || "Someone"))
+                      .child(div().text_color(t.dim).child(when(c.at))))
+                    .child(div().text_size(12).text_color(fg).child(c.body)))))))
+            .child(h_flex().px(14).py(12).gap(8).border_t(1).border_color(fg + "12")
+              .when(Boolean(agent), (el) => el.child(action("mc-detail-session", "Open session", true, (cx) => this.go(agent, cx))))
+              .child(action("mc-detail-kanzo", "Open in Kanzo", !agent, () => this.openKanzo(sel.id)))));
+      };
+
+      return v_flex().flex_1().min_h(0).relative()
         .child(h_flex().id("mc-factory").h(48).flex_none().px(20).gap(10).items_center().border_b(1).border_color(fg + "14")
           .child(div().text_size(13).font_semibold().text_color(fg).child(project ?? "No project"))
-          .child(div().text_size(12.5).text_color(t.muted).child(spaceName && spaceName !== project ? `${spaceName} · ${line}` : line))
-          .when(Boolean(fs?.error), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.blocked).child(fs.error)))
-          .when(!fs?.error, (el) => el.child(div().flex_1()))
+          .child(div().text_size(12.5).text_color(t.muted).child(spaceName && spaceName !== project ? `${spaceName} · ${agentsLine}` : agentsLine))
+          .when(Boolean(headError), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.blocked).child(headError)))
+          .when(!headError, (el) => el.child(div().flex_1()))
+          .child(newGoalBtn)
           .child(settingsBtn("mc-factory-settings"))
           .child(sw))
-        .child(h_flex().id("mc-board").flex_1().min_h(0).overflow_y_scroll().px(20).py(18).gap(16).items_start()
+        .when(loading, (el) => el.child(h_flex().id("mc-goals-skeleton").flex_none().px(20).py(10).gap(8).items_center()
+          .border_b(1).border_color(fg + "14")
+          .child(shimmer(h_flex().h(30).w(250).pl(10).pr(12).gap(8).items_center().rounded(15).bg(fg + "0a").border(1).border_color(fg + "0f")
+            .child(div().size(8).rounded(4).bg(fg + "1a")).child(bar(120, 8)).child(bar(60, 4))))))
+        .when(!loading && goals.length > 0, (el) => el.child(h_flex().id("mc-goals").flex_none().px(20).py(10).gap(8).items_center().flex_wrap()
+          .border_b(1).border_color(fg + "14")
+          .children(goals.map(goalPill))
+          .when(leadCap === 0, (r) => r.child(div().text_size(12).text_color(t.dim).child("A goal needs at least 2 agents")))))
+        .child(h_flex().id("mc-main").flex_1().min_h(0).items_start()
+        .when(loading, (el) => el.child(skeletonBoard()))
+        .when(!loading, (el) => el.child(h_flex().id("mc-board").flex_1().min_w(0).h_full().overflow_y_scroll().px(20).py(18).gap(16).items_start()
           .child(column("queue", "Queue", ring(t.muted),
-            (fs?.queue ?? []).map((q) => taskCard(`mc-q-${q.ref}`, q, q.waiting.length ? waitsOn(q) : "next", q.waiting.length ? t.dim : t.muted)),
+            (fs?.queue ?? []).map((q) => taskCard(`mc-q-${q.ref}`, q, q.waiting.length ? waitsOn(q) : "next", q.waiting.length ? t.dim : t.muted,
+              pickOf(q, "queue", agentFor(q.ref)), null, isSel(q.ref, "queue"))),
             "Nothing to take"))
-          .child(column("working", "Working", mark("working", 8), working, "No workers"))
-          .child(column("review", "Review", div().size(8).rounded(4).flex_none().bg(t.done ?? t.accent),
-            (fs?.reviews ?? []).map((q) => taskCard(`mc-r-${q.ref}`, q, "ready to review", t.muted)), "Nothing to review"))
-          .child(column("needs", "Needs you", div().size(8).rounded(4).flex_none().bg(t.blocked),
-            (fs?.needs ?? []).map((q) => taskCard(`mc-n-${q.ref}`, q, q.escalated ? "escalated" : "for you", q.escalated ? t.blocked : t.muted)), "All clear")));
+          .child(column("working", "Working", mark("working", 8), working, "Nobody working"))
+          .child(column("merge", "To merge", dot(t.done ?? t.accent), (fs?.merge ?? []).map(mergeCard), "Nothing to merge"))
+          .child(column("needs", "Needs you", dot(t.blocked),
+            (fs?.needs ?? []).map((q) => taskCard(`mc-n-${q.ref}`, q, needsNote(q), q.finished ? t.done : t.blocked,
+              pickOf(q, "needs", agentFor(q.ref)), null, isSel(q.ref, "needs"))), "All clear"))))
+        .when(!loading && wide && Boolean(this.selected), (el) => el.child(detailPanel())))
+        .when(this.sheet, (el) => el.child(sheet()));
     };
 
     // Space filters: a quiet row at the top of the Agents panel, like the Factory header.
@@ -315,9 +697,20 @@ export default class MissionControl extends View {
       .child(chip(null)).children(all.map(chip));
 
     return v_flex().id("c-studio-mc").track_focus(this.handle).size_full().bg(level(t).canvas)
+      .on_size_change((size, cx) => { if (size.width !== this.width) { this.width = size.width; cx.notify(); } })
       .on_key_down((e, cx) => {
         const k = e.key, n = Math.max(1, ordered.length);
+        if (this.sheet) {
+          if (k === "escape") this.closeSheet(cx);
+          else if (k === "enter" && e.modifiers.platform) this.submitGoal(cx);
+          else return;
+          return cx.stop_propagation();
+        }
+        if (this.sendBack && k === "escape") { this.toggleSendBack({ ref: this.sendBack }, cx); return cx.stop_propagation(); }
+        if (this.typing) return;
+        if (k === "escape" && this.selected && view === "factory" && this.width >= PANEL_MIN_WIDTH) { this.unselect(cx); return cx.stop_propagation(); }
         if (k === "escape" || (k === "." && e.modifiers.platform)) return this.close(cx);
+        if (view === "factory" && k === "n" && e.modifiers.platform && store.space) { this.openSheet(cx); return cx.stop_propagation(); }
         if (k === "f" && !e.modifiers.platform && !e.modifiers.control) { setShared(VIEW, view === "factory" ? "agents" : "factory"); watch(); cx.stop_propagation(); return cx.notify(); }
         if (view === "factory") return;
         if (k === "enter") return this.go(sel, cx);
@@ -361,7 +754,7 @@ export default class MissionControl extends View {
         .child(h_flex().h(36).flex_none().px(20).items_center().gap(16).text_size(11.5).text_color(t.muted).border_t(1).border_color(fg + "14")
           .opacity(this.shown ? 1 : 0).transition("opacity", fade)
           .when(view === "agents", (el) => el.child("↩ go").child("1–9 answer").child("arrows choose").child("tab space").child("i idle").child("f factory"))
-          .when(view === "factory", (el) => el.child("click a worker to go").child("f agents"))
+          .when(view === "factory", (el) => el.child(this.width >= PANEL_MIN_WIDTH ? "click a card for details" : "click a card to open").child("⌘N new goal").child("f agents"))
           .child("esc close")));
   }
 }
