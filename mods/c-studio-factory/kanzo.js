@@ -88,7 +88,8 @@ export function curlFetch(exec) {
   };
 }
 
-export function createKanzo({ base, fetch: doFetch = globalThis.fetch, mcpFetch = doFetch }) {
+// sleep(ms): mods have no setTimeout (Herdr's throws), so main.js passes cx.sleep.
+export function createKanzo({ base, fetch: doFetch = globalThis.fetch, mcpFetch = doFetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   base = base.replace(/\/+$/, "");
   async function call(path, init) {
     const r = await doFetch(base + path, init);
@@ -142,7 +143,7 @@ export function createKanzo({ base, fetch: doFetch = globalThis.fetch, mcpFetch 
         return msg.result;
       } finally {
         const del = mcpFetch(`${base}/mcp`, { method: "DELETE", headers: { "mcp-session-id": sid } }).catch(() => {});
-        await Promise.race([del, new Promise((resolve) => setTimeout(resolve, 5000))]);
+        await Promise.race([del, sleep(5000)]);
       }
     },
     // The REST API ignores `escalated` and `author`; MCP's update_task does both in one call.

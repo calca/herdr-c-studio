@@ -54,6 +54,7 @@ export default class StudioFactory extends View {
     this.lastStatus = null;
     this.hold = null;
     cx.spawn(async (c) => {
+      this.sleep = (ms) => c.sleep(ms);
       for (;;) {
         if (this.leading) await this.step();
         await c.sleep(TICK_MS);
@@ -137,7 +138,7 @@ export default class StudioFactory extends View {
 
   async kanzo() {
     this.base ??= resolveUrl(null, () => readTextFile(`${home()}/kanzo/config.toml`));
-    return createKanzo({ base: await this.base, mcpFetch: curlFetch(exec) });
+    return createKanzo({ base: await this.base, mcpFetch: curlFetch(exec), sleep: this.sleep });
   }
 
   publish(fields) {
