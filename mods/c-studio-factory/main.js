@@ -272,8 +272,11 @@ export default class StudioFactory extends View {
     const sessions = shared(SESSIONS) ?? [];
     const leads = sessions.filter((s) => s.role === "lead");
     if (this.prev) {
-      const fresh = tasks.filter((t) => t.status === "review" && t.tags.includes("ask") && goalOf(t) !== null
-        && !(this.prev.get(t.ref)?.status === "review" && this.prev.get(t.ref).tags.includes("ask")));
+      const was = (t) => this.prev.get(t.ref);
+      const asked = (t) => t.status === "review" && t.tags.includes("ask") && !(was(t)?.status === "review" && was(t).tags.includes("ask"));
+      const sentBack = (t) => t.status === "todo" && was(t)?.status === "review" && was(t).tags.includes("merge");
+      // New questions and send-backs: the lead's message carries the comment's first line.
+      const fresh = tasks.filter((t) => goalOf(t) !== null && (asked(t) || sentBack(t)));
       for (const t of fresh) {
         try { t.comment = await kanzo.lastComment(t.ref); } catch { /* the title stands in */ }
       }

@@ -52,7 +52,7 @@ export function wakeups(prev, tasks, leads) {
     } else if (t.status === "done" && before?.status !== "done") {
       out.push({ goal: gid, text: `#${t.id} merged` });
     } else if (before?.status === "review" && t.status === "todo") {
-      if (before.tags.includes("merge")) out.push({ goal: gid, text: `#${t.id} sent back by you` });
+      if (before.tags.includes("merge")) out.push({ goal: gid, text: `#${t.id} sent back by you${t.comment ? `: ${firstLine(t.comment)}` : ""}` });
       else if (before.escalated) out.push({ goal: gid, text: `#${t.id} answered by you` });
     }
   }

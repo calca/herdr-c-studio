@@ -118,3 +118,9 @@ test("no wakeups for a goal task whose goal has no lead", () => {
   const after = [task(1, { tags: ["g9", "ask"], status: "review" })];
   assert.deepEqual(wakeups(prevOf(before), after, []), []);
 });
+
+test("wakeups: a send-back carries the first line of your comment", () => {
+  const before = [task(1, { tags: ["g5", "merge"], status: "review", escalated: true })];
+  const after = [task(1, { tags: ["g5"], status: "todo", comment: "Keep it to two lines.\nThanks" })];
+  assert.deepEqual(wakeups(prevOf(before), after, [lead(5)]), [{ goal: 5, text: "#1 sent back by you: Keep it to two lines." }]);
+});
