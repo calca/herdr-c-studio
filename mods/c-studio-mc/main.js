@@ -5,6 +5,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { spaces, agents, panes, run, theme, shared, setShared, window, layoutOptions, settings, hc, openOverlay, nextCommand, home, exec, readTextFile } from "herdr";
 import { parsePrompt, keysFor } from "./prompt.js";
+import { factoryDot, factoryIconColor, factoryShown, mixTint } from "./ctas.js";
 import { withRequest, requestId, workingNote, needsNote, GOAL_WORDS, boardSig, worktreeFolder, mergeBlocked,
   PANEL_MIN_WIDTH, PANEL_WIDTH, clickAction, kanzoBase, taskUrl, branchName, plain, recentComments,
   relocate, buttonClick, roleLabel, detailError, boardUrl, spaceAccent, onColor, goalChildren, noticeOf, NOTICE_MS } from "./factory.js";
@@ -372,7 +373,25 @@ export default class MissionControl extends View {
     const job = (a) => jobs.get(a.address) ?? null;
     const w = window();
     // Full window: clear the traffic lights.
-    const lights = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen ? 96 : 22;
+    const lights = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen ? 96 : 16;
+    // The tab bar's round buttons, in the same place; the current view is the lit one.
+    const activeSpace = spaces().find((x) => x.active);
+    const activeTint = spaceAccent(shared("space.colors"), activeSpace, base, null);
+    const round = (id, on) => div().id(id).size(38).flex().flex_none().items_center().justify_center().rounded(19)
+      .bg(on ? mixTint(glass(t, 0.65), activeTint) : glass(t, 0.6)).text_color(on ? fg : t.muted).cursor_pointer()
+      .when(!on, (el) => el.hover((s) => s.bg(glass(t, 0.65)).text_color(fg)))
+      .on_mouse_down("left", stop);
+    const factoryColor = factoryIconColor(fs, factorySpace && spaceAccent(shared("space.colors"), factorySpace, base, null));
+    const dot = factoryDot(fs);
+    const ctas = [
+      round("mc-space", false).tooltip("Back to the space ⌘.").on_click((_e, cx) => this.close(cx)).child(svg("mods/workspace-chrome/layers.svg").size(15)),
+      round("mc-agents", view === "agents").tooltip("Agents").on_click((_e, cx) => { setShared(VIEW, "agents"); cx.notify(); }).child(svg("mods/c-studio-mc/mc.svg").size(14)),
+      ...(factoryShown(store, fs) ? [round("mc-factory-open", view === "factory").tooltip(fs?.error ? String(fs.error) : "Factory")
+        .on_click((_e, cx) => { setShared(VIEW, "factory"); watch(); cx.notify(); })
+        .when(Boolean(factoryColor), (el) => el.text_color(factoryColor)).relative()
+        .child(svg("mods/c-studio-mc/kanban.svg").size(15))
+        .when(dot !== "none", (el) => el.child(div().absolute().top(8).right(8).size(8).rounded(4).bg(dot === "error" ? (t.ansi1 ?? t.blocked) : t.blocked)))] : []),
+    ];
     const where = (a) => {
       const p = byPane.get(a.pane);
       const repo = p?.cwd ? p.cwd.replace(/\/+$/, "").split("/").pop() || "/" : null;
@@ -791,20 +810,10 @@ export default class MissionControl extends View {
         cx.stop_propagation();
         cx.notify();
       })
-      .child(h_flex().h(58).flex_none().pt(10).pl(lights).pr(16).gap(16).items_center()
+      .child(h_flex().h(58).flex_none().pl(lights).pr(16).gap(4).items_center()
         .opacity(this.shown ? 1 : 0).transition("opacity", fade)
-        .child(div().id("mc-title").text_size(16).font_semibold().text_color(fg).cursor_pointer().hover((h) => h.opacity(0.85))
-          .on_mouse_down("left", stop).on_click((_e, cx) => this.close(cx)).child("Mission Control"))
+        .children(ctas)
         .child(div().flex_1())
-        // Agents | Factory: the same window, two views.
-        .child(h_flex().id("mc-views").h(38).p(3).gap(2).rounded(19).flex_none().items_center().bg(glass(t, 0.6))
-          .children([["agents", "Agents"], ["factory", "Factory"]].map(([v, label]) => h_flex().id(`mc-v-${v}`).h_full().px(14).items_center().rounded(16)
-            .text_size(14).text_color(view === v ? fg : t.muted)
-            .when(view === v, (d) => d.font_medium().bg(glass(t, 0.65)))
-            .when(view !== v, (d) => d.cursor_pointer().hover((h) => h.text_color(fg))
-              .on_mouse_down("left", stop).on_click((_e, cx) => { setShared(VIEW, v); watch(); cx.notify(); }))
-            .child(label)
-            .when(v === "factory" && Boolean(store.on), (el) => el.child(div().ml(7).size(6).rounded(3).bg(fs?.error ? t.blocked : t.accent))))))
         .child(div().id("mc-x").size(38).flex_none().rounded(19).flex().items_center().justify_center().cursor_pointer()
           .bg(glass(t, 0.6)).text_color(t.muted).hover((h) => h.bg(glass(t, 0.65)).text_color(fg))
           .on_mouse_down("left", stop).on_click((_e, cx) => this.close(cx)).child(svg("mods/workspace-chrome/x.svg").size(15))))

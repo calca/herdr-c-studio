@@ -4,6 +4,7 @@ All notable changes to C-Studio. Versions follow [Semantic Versioning](https://s
 
 ## [Unreleased]
 
+- Mission Control: the Agents | Factory switch is replaced by the tab bar's three round buttons at the top left, in the same place (back to the space, Agents, Factory with its dot and color); the current view is lit. The "Mission Control" title is gone; × stays.
 - Tab bar: a Factory button next to Mission Control (once a factory project is set) opens Mission Control on the Factory view. Its icon takes the project space's color while the factory is on and is grey when off; a dot shows when something is to merge or needs you (red on an error). The Factory item leaves the status bar.
 - `mods/c-studio-factory` – Factory engine: Start / Stop from Mission Control, for one space and one Kanzo project. Ready tasks get an agent each (Copilot CLI or Claude Code, one program per space, up to a cap of 3), in its own git worktree and tab. Agents can't push, merge, rebase, switch branches or remove files recursively; you merge. A task whose agent has been idle for 2 minutes, blocked for 10 or has stopped moves to review with a comment.
 - Mission Control has two views, Agents and Factory (pill on the right, or f). Factory is the factory's board: Queue, Working, To merge, Needs you, with its switch and settings; it stays live while the factory is off. The space filters move inside the Agents panel; worker cards show their task's #id.
