@@ -311,3 +311,12 @@ test("a finished goal that lost its goal tag gets it back, even when off", () =>
   for (const on of [true, false]) assert.deepEqual(plan(state({ on, tasks: [g] })), [{ kind: "tag", task: g, add: ["goal"] }]);
   assert.deepEqual(plan(state({ tasks: [{ ...g, tags: ["goal", "finished"] }] })), []);
 });
+
+test("a goal moved back to doing is flagged again only when its tasks grew past the recorded count", () => {
+  const goal = task(9, { tags: ["goal"], status: "doing" });
+  const children = Array.from({ length: 16 }, (_, i) => task(100 + i, { tags: ["g9"], status: "todo" }));
+  const counts = { [goal.ref]: { rounds: 0, stuck: 0, tooMany: 16 } };
+  assert.deepEqual(plan(state({ cap: 20, tasks: [goal, ...children], counts })).filter((a) => a.kind === "too-many"), []);
+  const more = [...children, task(200, { tags: ["g9"], status: "todo" })];
+  assert.equal(plan(state({ cap: 20, tasks: [goal, ...more], counts })).find((a) => a.kind === "too-many").count, 17);
+});

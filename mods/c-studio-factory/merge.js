@@ -17,18 +17,19 @@ export async function mergeBranch({ repo, base, branch, exec }) {
   const m = await git(exec, repo, ["merge", "--no-ff", "--no-edit", branch]);
   if (m.code === 0) return { result: "merged" };
   const text = String(m.stderr || m.stdout || "merge failed").trim();
-  const stopped = (await git(exec, repo, ["rev-parse", "-q", "--verify", "MERGE_HEAD"])).code === 0 || /CONFLICT/.test(`${m.stdout}${m.stderr}`);
-  if (!stopped) return { result: "error", error: text.split("\n")[0] };
+  const inProgress = (await git(exec, repo, ["rev-parse", "-q", "--verify", "MERGE_HEAD"])).code === 0;
+  const conflicted = String((await git(exec, repo, ["diff", "--name-only", "--diff-filter=U"])).stdout ?? "").trim() !== "";
+  if (!inProgress && !conflicted) return { result: "error", error: text.split("\n")[0] };
   const abort = await git(exec, repo, ["merge", "--abort"]);
   const left = (await git(exec, repo, ["rev-parse", "-q", "--verify", "MERGE_HEAD"])).code === 0;
   const dirty = (await git(exec, repo, ["status", "--porcelain"])).stdout;
   if (abort.code !== 0 || left || String(dirty ?? "").trim()) return { result: "error", error: `main checkout left mid-merge: ${repo}` };
-  return { result: "conflict", error: text };
+  return conflicted ? { result: "conflict", error: text } : { result: "error", error: text.split("\n")[0] };
 }
 
 export async function cleanupBranch({ repo, path, branch, exec }) {
-  const w = await git(exec, repo, ["worktree", "remove", "--force", path]);
-  const b = await git(exec, repo, ["branch", "-D", branch]);
+  const w = await git(exec, repo, ["worktree", "remove", path]);
+  const b = await git(exec, repo, ["branch", "-d", branch]);
   const bad = [w, b].find((r) => r.code !== 0);
   return bad ? { ok: false, error: String(bad.stderr || bad.stdout || "cleanup failed").trim() } : { ok: true };
 }

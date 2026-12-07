@@ -36,15 +36,21 @@ test("clean merge", async () => {
 });
 
 test("conflict aborts", async () => {
-  const { exec, calls } = fake({ "merge-base --is-ancestor factory/w-1 main": { code: 1 }, "merge --no-ff --no-edit factory/w-1": { code: 1, stdout: "CONFLICT" }, "rev-parse -q --verify MERGE_HEAD": [{}, { code: 1 }] });
+  const { exec, calls } = fake({ "merge-base --is-ancestor factory/w-1 main": { code: 1 }, "merge --no-ff --no-edit factory/w-1": { code: 1, stdout: "CONFLICT" }, "diff --name-only --diff-filter=U": { stdout: "a.txt\n" }, "rev-parse -q --verify MERGE_HEAD": [{}, { code: 1 }] });
   const r = await mergeBranch({ repo, base: "main", branch: "factory/w-1", exec });
   assert.equal(r.result, "conflict");
   assert.ok(calls.some((c) => c.join(" ") === "git merge --abort"));
 });
 
 test("a failed abort is an error, not a conflict", async () => {
-  const { exec } = fake({ "merge-base --is-ancestor b main": { code: 1 }, "merge --no-ff --no-edit b": { code: 1, stdout: "CONFLICT" }, "merge --abort": { code: 1 }, "rev-parse -q --verify MERGE_HEAD": [{}, {}] });
+  const { exec } = fake({ "merge-base --is-ancestor b main": { code: 1 }, "merge --no-ff --no-edit b": { code: 1, stdout: "CONFLICT" }, "diff --name-only --diff-filter=U": { stdout: "a.txt\n" }, "merge --abort": { code: 1 }, "rev-parse -q --verify MERGE_HEAD": [{}, {}] });
   assert.deepEqual(await mergeBranch({ repo, base: "main", branch: "b", exec }), { result: "error", error: "main checkout left mid-merge: /r" });
+});
+
+test("a merge stopped by a hook is aborted and reported as an error, not a conflict", async () => {
+  const { exec, calls } = fake({ "merge-base --is-ancestor b main": { code: 1 }, "merge --no-ff --no-edit b": { code: 1, stderr: "pre-merge-commit hook failed\nmore" }, "rev-parse -q --verify MERGE_HEAD": [{}, { code: 1 }] });
+  assert.deepEqual(await mergeBranch({ repo, base: "main", branch: "b", exec }), { result: "error", error: "pre-merge-commit hook failed" });
+  assert.ok(calls.some((c) => c.join(" ") === "git merge --abort"));
 });
 
 test("a non-conflict failure is an error with the git message", async () => {
@@ -62,7 +68,7 @@ test("already merged branch completes without merging", async () => {
 test("cleanup removes the worktree then the branch", async () => {
   const { exec, calls } = fake();
   await cleanupBranch({ repo, path: "/w/x", branch: "factory/w-1", exec });
-  assert.deepEqual(calls.map((c) => c.slice(1).join(" ")), ["worktree remove --force /w/x", "branch -D factory/w-1"]);
+  assert.deepEqual(calls.map((c) => c.slice(1).join(" ")), ["worktree remove /w/x", "branch -d factory/w-1"]);
 });
 
 test("diffStat parses shortstat", async () => {

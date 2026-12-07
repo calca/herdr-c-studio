@@ -222,7 +222,7 @@ export default class StudioFactory extends View {
           const task = byRef.get(a.session.ref);
           await kanzo.update(a.session.ref, { status: "review", escalated: true, tags: withTags(task, ["factory"]), comment: escalationComment("blocked", a.session) });
         } else if (a.kind === "too-many") {
-          await kanzo.update(a.goal.ref, { status: "review", escalated: true, tags: withTags(a.goal, ["factory"]), comment: "This goal has more than 15 tasks. The factory stopped its lead: please look at the plan." });
+          await kanzo.update(a.goal.ref, { status: "review", escalated: true, tags: withTags(a.goal, ["factory"]), comment: "This goal has more than 15 tasks. The factory won't let its lead add more: please look at the plan." });
         } else if (a.kind === "escalate-task") {
           await kanzo.update(a.task.ref, { status: "review", escalated: true, tags: withTags(a.task, ["factory"]), comment: "This task came back from review 3 times. The factory stopped retrying it: please look." });
         } else if (a.kind === "forget") {
@@ -346,8 +346,9 @@ export default class StudioFactory extends View {
     const merged = await mergeBranch({ repo, base, branch, exec });
     if (merged.result === "error") return { ok: false, error: merged.error };
     if (merged.result === "conflict") {
-      await kanzo.update(task.ref, { status: "todo", tags, comment: "merge conflict with main: rebase on main and resolve" });
-      return { ok: true, note: "merge conflict: sent back to the worker" };
+      // Escalated already: dropping `merge` moves the card from To merge to Needs you; back in review it gets reviewed again.
+      await kanzo.update(task.ref, { status: "review", escalated: true, tags: withTags(task, ["factory"]).filter((g) => g !== "merge"), comment: `Merge conflict with main: please resolve it on ${branch}, then move the card back to review.` });
+      return { ok: false, error: "Conflicts with main — moved to Needs you" };
     }
     let note;
     try {

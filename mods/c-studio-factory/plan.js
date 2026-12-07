@@ -98,8 +98,8 @@ export function plan({ on, cap, tasks, sessions, agents, skip, now, counts = {} 
     if (gid !== null) childCounts.set(gid, (childCounts.get(gid) ?? 0) + 1);
   }
   for (const g of list) {
-    if (g.tags.includes("goal") && g.status === "doing" && !g.escalated && (childCounts.get(g.id) ?? 0) > MAX_GOAL_TASKS) {
-      actions.push({ kind: "too-many", goal: g });
+    if (g.tags.includes("goal") && g.status === "doing" && !g.escalated && (childCounts.get(g.id) ?? 0) > Math.max(MAX_GOAL_TASKS, counts[g.ref]?.tooMany ?? 0)) {
+      actions.push({ kind: "too-many", goal: g, count: childCounts.get(g.id) });
     }
   }
 

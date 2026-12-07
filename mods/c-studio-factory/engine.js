@@ -103,7 +103,7 @@ export const withoutSession = (sessions, s) => sessions.filter((x) => !sameSessi
 
 // Review rounds and stuck reports per task ref. `prevTasks` is a Map ref -> task (or null).
 export function nextCounts(counts, prevTasks, tasks, actions) {
-  const out = Object.fromEntries(Object.entries(counts ?? {}).map(([k, v]) => [k, { rounds: v.rounds ?? 0, stuck: v.stuck ?? 0 }]));
+  const out = Object.fromEntries(Object.entries(counts ?? {}).map(([k, v]) => [k, { rounds: v.rounds ?? 0, stuck: v.stuck ?? 0, ...(v.tooMany != null ? { tooMany: v.tooMany } : {}) }]));
   const bump = (ref, key) => { out[ref] ??= { rounds: 0, stuck: 0 }; out[ref][key]++; };
   for (const t of tasks ?? []) {
     const before = prevTasks?.get(t.ref);
@@ -111,6 +111,7 @@ export function nextCounts(counts, prevTasks, tasks, actions) {
   }
   for (const a of actions ?? []) {
     if (a.kind === "ask" || a.kind === "escalate") bump(a.session.ref, "stuck");
+    else if (a.kind === "too-many") { out[a.goal.ref] ??= { rounds: 0, stuck: 0 }; out[a.goal.ref].tooMany = a.count; }
     else if (a.kind === "escalate-task" && a.reason === "rounds") { out[a.task.ref] ??= { rounds: 0, stuck: 0 }; out[a.task.ref].rounds = 0; }
   }
   return out;

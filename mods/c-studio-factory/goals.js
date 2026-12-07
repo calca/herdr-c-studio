@@ -51,6 +51,8 @@ export function wakeups(prev, tasks, leads) {
       out.push({ goal: gid, text: `#${t.id} approved, waiting for merge` });
     } else if (t.status === "done" && before?.status !== "done") {
       out.push({ goal: gid, text: `#${t.id} merged` });
+    } else if (wasMerge && t.status === "review" && !t.tags.includes("merge") && t.escalated) {
+      out.push({ goal: gid, text: `#${t.id} has a merge conflict, waiting for you` });
     } else if (before?.status === "review" && t.status === "todo") {
       if (before.tags.includes("merge")) out.push({ goal: gid, text: `#${t.id} sent back by you${t.comment ? `: ${firstLine(t.comment)}` : ""}` });
       else if (before.escalated) out.push({ goal: gid, text: `#${t.id} answered by you` });

@@ -124,3 +124,9 @@ test("wakeups: a send-back carries the first line of your comment", () => {
   const after = [task(1, { tags: ["g5"], status: "todo", comment: "Keep it to two lines.\nThanks" })];
   assert.deepEqual(wakeups(prevOf(before), after, [lead(5)]), [{ goal: 5, text: "#1 sent back by you: Keep it to two lines." }]);
 });
+
+test("wakeups: a merge conflict is not 'sent back by you'", () => {
+  const before = [task(1, { tags: ["g5", "merge"], status: "review", escalated: true })];
+  const after = [task(1, { tags: ["g5", "factory"], status: "review", escalated: true })];
+  assert.deepEqual(wakeups(prevOf(before), after, [lead(5)]), [{ goal: 5, text: "#1 has a merge conflict, waiting for you" }]);
+});

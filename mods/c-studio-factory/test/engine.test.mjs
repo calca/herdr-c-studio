@@ -178,3 +178,10 @@ test("freshTags drops last round's ask/lead/factory/reviewing/merge, null when n
   assert.equal(freshTags(["g39", "bug"]), null);
   assert.equal(freshTags(undefined), null);
 });
+
+test("nextCounts records the task count a goal was escalated at and keeps it", () => {
+  const goal = { ref: "p#9" };
+  const a = nextCounts({}, null, [], [{ kind: "too-many", goal, count: 16 }]);
+  assert.equal(a["p#9"].tooMany, 16);
+  assert.equal(nextCounts(a, null, [], [])["p#9"].tooMany, 16);
+});
