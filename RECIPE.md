@@ -96,7 +96,7 @@ Themes:
   - Plan: `plan.js` is a pure function from tasks, sessions and agents to actions (start, close, escalate, forget). Ready = todo, not human, no `waits_on`, not tagged `goal`; priority order; at most `cap` live agents. Idle or done for 2 min, blocked for 10 min, or gone → escalate to review; a fresh agent has 60 s grace.
   - Launch: `git worktree add -b factory/<project>-<id>` under Herdr's `worktrees.directory`, a tab named for the task, then the program with the worker prompt. Copilot: `--allow-tool shell|write|kanzo`, `--deny-tool shell(<cmd>)`, `-i <prompt>`. Claude: `--permission-mode acceptEdits`, `--allowedTools Bash mcp__kanzo`, `--disallowedTools Bash(<cmd>:*)`, `--` and the prompt (the `--` keeps the tool lists from swallowing it); its trust dialog is pre-accepted for the worktree in `~/.claude.json`. Denied: `git push|merge|rebase|checkout|switch|worktree`, `git branch -D`, `rm -rf`.
   - Settings (project, program, cap, models) are per space, in the shared key `c-studio-factory`. The dialog is a settings sheet: grouped rows with pop-up menus (space, project), a segmented control (program), a stepper (cap) and folded Models.
-  - Board: `boardOf` in `engine.js` adds `queue`, `reviews`, `needs`, `doing` (up to 8 each, goal tasks left out) to `c-studio-factory.status`. Mission Control's Factory view writes `c-studio-mc.watching` every 5 s; while it is under 12 s old the engine leads and reads Kanzo with the factory off, without starting anything.
+  - Board: `boardOf` in `engine.js` adds `queue`, `working`, `merge`, `needs` (up to 8 each) and `toMerge` (the count of the merge column), next to `goals` and `leadCap` to `c-studio-factory.status`. Mission Control's Factory view writes `c-studio-mc.watching` every 5 s; while it is under 12 s old the engine leads and reads Kanzo with the factory off, without starting anything.
   - Roles: `worker` (writes code, on todo tasks), `reviewer` (on review tasks: `git diff <base>...HEAD`, tests; approves with `escalated` + tag `merge`, or back to todo with `Review: changes requested`), `lead` (on `goal` tasks: plans `g<id>` tasks, ≤ 15, keeps a Plan comment). Reviewers and leads never edit or merge (Copilot without `write`, Claude in `default` mode). Planner order: reviews, then workers, then leads (at most `min(2, cap − 1)`, new goals only when nothing is ready). A 3rd send-back escalates the task to you.
   - Tags: `goal`, `g<id>`, `ask` (worker question), `lead` (escalated by the lead), `reviewing`, `merge` (approved), `finished` (goal done). A worker starting a task drops the last round's `ask`, `lead`, `factory`, `reviewing` and `merge`. Kanzo's `update_task` replaces every tag, so the prompts say to pass the current ones, and the planner puts `goal` back on a finished goal that lost it.
   - Leads listen: the engine diffs the board each tick and writes wake-ups (approved, merged, sent back with your comment, asks, answered by you, all tasks merged) to `c-studio-factory.inbox` per goal, then types them into the idle lead's terminal with `hc send`. `c-studio-factory.counts` keeps the review rounds per task.
@@ -142,7 +142,7 @@ Themes:
 - **Shared keys:**
   - `dock.pinned`, `dock.width`, `dock.folded`, `space.colors`;
   - `c-studio.move`, `c-studio-palette.space`, `c-studio-palette.recent`, `c-studio-palette.sort`, `c-studio-mc.space`, `c-studio.recent`, `c-studio.pinned`, `c-studio-switch`, `c-studio-launch.folders`, `new-menu.agents`;
-  - `c-studio-factory` (on, space, per-space settings), `c-studio-factory.lease`, `c-studio-factory.sessions` (task, tab, terminal, start time), `c-studio-factory.status` (running, cap, review, error, board; read by `c-studio-tabs` and `c-studio-mc`), `c-studio-factory.counts`, `c-studio-factory.inbox`, `c-studio-factory.requests`, `c-studio-factory.results`, `c-studio-mc.view`, `c-studio-mc.watching`.
+  - `c-studio-factory` (on, space, per-space settings), `c-studio-factory.lease`, `c-studio-factory.sessions` (task, tab, terminal, start time), `c-studio-factory.status` (`on`, `running`, `cap`, `error`, `loaded`, `queue`, `working`, `merge`, `needs`, `toMerge`, `goals`, `leadCap`, `results`; read by `c-studio-tabs` and `c-studio-mc`), `c-studio-factory.counts`, `c-studio-factory.inbox`, `c-studio-factory.requests`, `c-studio-factory.results`, `c-studio-mc.view`, `c-studio-mc.watching`.
 - **Programs run:**
   - `git`, read-only (`rev-parse`, `diff --shortstat`, `ls-files`, `rev-list`). The only writes are `git push` / `git pull --ff-only`, and only on a click.
   - `hc get/label/keep`, to move a tab's terminal to another space.
@@ -154,7 +154,7 @@ Themes:
   - ⌘B dock;
   - ⌘J next waiting agent;
   - ⌘K / ⌘P palette;
-  - ⌘. Mission Control (inside it, ⌘. and Esc go back);
+  - ⌘. Mission Control (inside it, ⌘. and Esc go back); section `layout:c-studio-mc` has ⌘N (New goal in the Factory view);
   - ⌘T new tab, ⌘W close tab;
   - ⇧⌘E files, ⇧⌘G changes, ⇧⌘T tasks;
   - ⌘⇧ + arrows resize the pane.
