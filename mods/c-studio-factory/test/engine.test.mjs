@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agentMap, escalationComment, buildSession, parseDo, findTab, buildStatus, boardOf, worktreeRoot, withoutSession, sameSession, tabName, nextCounts, deliver, withoutRequests } from "../engine.js";
+import { agentMap, escalationComment, buildSession, parseDo, findTab, buildStatus, boardOf, worktreeRoot, withoutSession, sameSession, tabName, nextCounts, deliver, withoutRequests, freshTags } from "../engine.js";
 
 const s = { ref: "p#1", branch: "factory/p-1", worktree: "/w/p/factory-p-1" };
 
@@ -170,4 +170,11 @@ test("withoutRequests removes by id", () => {
 });
 test("escalationComment names the session's role", () => {
   assert.match(escalationComment("blocked", { ...s, role: "lead" }), /tab p#1 · lead\.$/);
+});
+
+test("freshTags drops last round's ask/lead/factory/reviewing/merge, null when nothing to drop", () => {
+  assert.deepEqual(freshTags(["g39", "ask", "lead"]), ["g39"]);
+  assert.deepEqual(freshTags(["factory", "reviewing", "merge"]), []);
+  assert.equal(freshTags(["g39", "bug"]), null);
+  assert.equal(freshTags(undefined), null);
 });

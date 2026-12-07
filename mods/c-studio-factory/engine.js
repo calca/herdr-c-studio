@@ -130,4 +130,12 @@ export function deliver(inbox, leads, agents) {
   return { send, inbox: rest };
 }
 
+// Who-asks and review tags belong to the task's last round: a worker starting it again clears
+// them, or a stale `ask` would read as a new question when it next goes to review.
+const ROUND_TAGS = ["ask", "lead", "factory", "reviewing", "merge"];
+export function freshTags(tags) {
+  const keep = (tags ?? []).filter((t) => !ROUND_TAGS.includes(t));
+  return keep.length === (tags ?? []).length ? null : keep;
+}
+
 export const withoutRequests = (list, ids) => (list ?? []).filter((r) => !ids.includes(r.id));

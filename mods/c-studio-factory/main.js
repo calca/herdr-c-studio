@@ -10,7 +10,7 @@ import { plan } from "./plan.js";
 import { branchFor, worktreePath, ensureWorktree, defaultBranch, workerPrompt, reviewerPrompt, leadPrompt, leadBranchFor, leadWorktreePath, argvFor, trustClaude } from "./launch.js";
 import { mergeCheck, mergeBranch, cleanupBranch, diffStat } from "./merge.js";
 import { wakeups, goalOf } from "./goals.js";
-import { agentMap, escalationComment, tabName, buildSession, parseDo, findTab, buildStatus, worktreeRoot, withoutSession, graceSessions, restorable, nextCounts, deliver, withoutRequests } from "./engine.js";
+import { agentMap, escalationComment, tabName, buildSession, parseDo, findTab, buildStatus, worktreeRoot, withoutSession, graceSessions, restorable, nextCounts, deliver, withoutRequests, freshTags } from "./engine.js";
 
 const LEASE = "c-studio-factory.lease";
 const STORE = "c-studio-factory";
@@ -430,6 +430,8 @@ export default class StudioFactory extends View {
     // Workers and new leads move their task to doing; a reviewer's task is already in review.
     const moves = role === "worker" || (role === "lead" && !resume);
     if (moves) await kanzo.patch(task.id, { status: "doing" });
+    const fresh = role === "worker" ? freshTags(task.tags) : null;
+    if (fresh) await kanzo.update(task.ref, { tags: fresh }).catch(() => {}); // best effort: the work starts anyway
     const putBack = () => (moves ? kanzo.patch(task.id, { status: "todo" }).catch(() => {}) : Promise.resolve());
     // Stop now writes on:false first, so a start that began earlier backs out here.
     if (!readStore().on) { await putBack(); return null; }
