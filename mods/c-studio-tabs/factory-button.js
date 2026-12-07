@@ -7,3 +7,6 @@ export function factoryDot(status) {
 
 // Icon color: the factory space's color while the factory is on, else null (the button's grey).
 export const factoryIconColor = (status, spaceColor) => (status?.on && spaceColor ? spaceColor : null);
+
+// Shown once a factory project is set (the settings dialog sets the space alone), or while the factory is on or reports an error.
+export const factoryShown = (store, status) => Boolean(store?.spaces?.[store?.space]?.project || status?.on || status?.error);

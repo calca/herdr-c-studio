@@ -1,7 +1,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, run, openOverlay, theme, window, shared, setShared, layout, focused, nextCommand, agents, layoutOptions, settings } from "herdr";
-import { factoryDot, factoryIconColor } from "./factory-button.js";
+import { factoryDot, factoryIconColor, factoryShown } from "./factory-button.js";
 import { glass, find, panelShown, showPanel, togglePanel, publishViewport, pinDock, tabName, newTerminal, spaceColor, closeTab, programIcon, isPinned, togglePin, keepPinnedFirst, reorderTab } from "./kit.js";
 
 const WIDE_AT = 1500;
@@ -172,9 +172,9 @@ export default class Tabs extends View {
 
   // The factory in Mission Control; shown once a project is set. The dot: something waits for you (or an error).
   factoryButton(t) {
-    const status = shared("c-studio-factory.status"), fspace = shared("c-studio-factory")?.space;
-    const space = spaces().find(p => p.id === fspace);
-    if (!space && !status?.on && !status?.error) return null;
+    const status = shared("c-studio-factory.status"), store = shared("c-studio-factory");
+    const space = spaces().find(p => p.id === store?.space);
+    if (!factoryShown(store, status)) return null;
     const dot = factoryDot(status), color = factoryIconColor(status, space && spaceColor(t, space));
     return round(t, "factory-open").tooltip(status?.error ? String(status.error) : "Factory")
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -201,7 +201,7 @@ export default class Tabs extends View {
       .on_size_change((size) => { this.autoDock(size); this.autoPanel(size); })
       .child(this.dockToggle(t, true))
       .child(this.mcButton(t))
-      .when(Boolean(this.factoryButton(t)), el => el.child(this.factoryButton(t)))
+      .children([this.factoryButton(t)].filter(Boolean))
       .child(div().flex_1())
       .children(this.pills(t));
     // At most max tabs in the tray, the active one always among them; the rest are in ⌄.
@@ -281,7 +281,7 @@ export default class Tabs extends View {
       .child(h_flex().flex_1().min_w(80).items_center().gap(4)
         .child(this.dockToggle(t, false))
         .child(this.mcButton(t))
-        .when(Boolean(this.factoryButton(t)), el => el.child(this.factoryButton(t))))
+        .children([this.factoryButton(t)].filter(Boolean)))
       .child(h_flex().id("tab-tray").flex_shrink(1).min_w(0).h(38).gap(4).items_center().rounded(19)
         .child(h_flex().id("tab-scroll").flex_shrink(1).min_w(0).h_full().items_center().gap(4).overflow_x_scrollbar().track_scroll(this.scroll)
           .on_size_change((size, cx) => { this.view = size.width; if (active >= 0) this.scroll.scroll_to_item(active); cx.notify(); })
