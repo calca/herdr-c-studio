@@ -190,11 +190,6 @@ export default class WorkspaceStatus extends View {
     if (badge !== this.badge && !checking()) { this.badge = badge; setBadge(badge); }
     // On the glass the theme's muted grey sinks into the desktop: a softened foreground reads better.
     const soft = t.foreground + "c0";
-    const fac = shared("c-studio-factory.status"), facSpace = shared("c-studio-factory")?.space;
-    const facErr = fac?.error ? String(fac.error) : null;
-    const facText = fac?.on || facErr
-      ? `Factory · ${fac.running ?? 0}/${fac.cap ?? 0}${fac.toMerge > 0 ? ` · ${fac.toMerge} to merge` : ""}` : "Factory";
-    const facColor = facErr ? (t.ansi1 ?? t.blocked) : fac?.on ? t.accent : soft;
     const click = (el, id, action) => el.id(id).h(24).px(8).rounded(7).cursor_pointer()
       .hover((s) => s.bg(t.hover)).on_click((_e, cx) => action(cx));
     const label = (icon, text) => h_flex().gap(6).items_center().child(svg(`mods/workspace-chrome/${icon}.svg`).size(13)).child(text);
@@ -226,10 +221,6 @@ export default class WorkspaceStatus extends View {
       .when(Boolean(update?.latest && update.latest !== update.skipped), el => el.child(click(h_flex().gap(6).items_center(), "status-update",
         () => openOverlay({ mod: "c-studio-update", kind: "dialog", width: 520, height: 440 })).tooltip("What's new")
         .child(div().size(6).rounded(3).bg(t.accent)).child(div().text_color(t.accent).child(`C-Studio ${update.latest}`))))
-      .when(Boolean(fac?.on || facErr || facSpace), el => el.child(click(h_flex().gap(6).items_center(), "status-factory",
-        () => { setShared("c-studio-mc.view", "factory"); run("layout.switch", { name: "c-studio-mc" }); }).tooltip(facErr ?? "Factory in Mission Control")
-        .when(Boolean(fac?.on || facErr), (d) => d.child(div().size(6).rounded(3).bg(facColor)))
-        .child(div().text_color(facColor).child(facText))))
       .when(working > 0, el => el.child(pill("status-working", t.working, `${working} working`, (a) => a.status === "working")))
       .when(needs > 0, el => el.child(pill("status-needs", t.blocked, `${needs} needs you`, (a) => a.status === "blocked")))
       .when(idle > 0 || list.length === 0, el => el.child(pill("status-idle", soft, list.length === 0 ? "no agents" : `${idle} idle`,

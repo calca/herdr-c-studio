@@ -13,7 +13,7 @@ A layout for your coding agents that feels at home on a Mac. Everything you don'
 - **Fits the screen you're on.** On a big monitor the dock stays open; on the laptop it folds away; the layers button in the tab bar (or ⌘B) brings it back.
 - **Mission Control.** ⌘. (or the grid button beside the layers button) shows every agent as a card on the frosted window, grouped by what it needs from you. When one asks a question, answer it right there. Its **Factory** view shows the factory's board.
 - **Tasks beside the terminals.** A task board ([Kanzo](https://github.com/emanuele-em/kanzo) first) to hand work to your agents and read what they reply; switch it off in Settings if you don't need it.
-- **Factory.** Start it from the status bar for one space and one Kanzo project: ready tasks get an agent each, in its own worktree and tab. You merge.
+- **Factory.** Start it from the Factory button in the tab bar (next to Mission Control) for one space and one Kanzo project: ready tasks get an agent each, in its own worktree and tab. You merge.
 - **Nothing gets lost.** Park a running agent instead of closing it, move tabs between spaces, find anything with ⌘K.
 
 | Tab tray and Tasks, dark | Mission Control, answering agents |
@@ -55,7 +55,7 @@ Spaces, terminals, Files/Changes/Tasks and the central Mission Control panel sha
 
 **Factory…** in the ⌘K palette (or the gear in Mission Control's Factory view) opens its settings: pick the space, the Kanzo project, the program (`copilot` or `claude`, one per space), the cap (3 by default) and, optionally, a model. Turning its switch on then gives every ready task (todo, not for a human, nothing it waits on) an agent, highest priority first, up to the cap. Each agent gets a git worktree on `factory/<project>-<id>` and a tab of its own, and moves its task to review when done. Turning it off starts nothing new and lets the running agents finish; **Stop now…** closes their tabs. Nothing reaches main without your **Merge**.
 
-Mission Control's **Factory** view (f, or the status bar item) is its mission control: the project, how many agents run out of the cap, a switch and a gear for the settings, and a board of four columns: **Queue** (ready tasks, next first), **Working** (one card per agent; click it to go there), **Review** and **Needs you** (escalated tasks and the ones for a person). The board is live even while the factory is off.
+Mission Control's **Factory** view (f, or the Factory button in the tab bar) is its mission control: the project, how many agents run out of the cap, a switch and a gear for the settings, and a board of four columns: **Queue** (ready tasks, next first), **Working** (one card per agent; click it to go there), **Review** and **Needs you** (escalated tasks and the ones for a person). The board is live even while the factory is off.
 
 What agents may do: run shell commands, write files, and use the Kanzo tools. What they may not (denied for both programs): `git push`, `git merge`, `git rebase`, `git checkout`, `git switch`, `git worktree`, `git branch -D` and `rm -rf`. Their prompt also says to work only in their worktree and never to touch main.
 
