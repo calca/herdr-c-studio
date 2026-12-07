@@ -5,7 +5,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { spaces, agents, panes, run, theme, shared, setShared, window, layoutOptions, settings, hc, openOverlay, nextCommand, home, exec, readTextFile } from "herdr";
 import { parsePrompt, keysFor } from "./prompt.js";
-import { withRequest, requestId, workingNote, needsNote, GOAL_WORDS, boardSig, worktreeFolder,
+import { withRequest, requestId, workingNote, needsNote, GOAL_WORDS, boardSig, worktreeFolder, mergeBlocked,
   PANEL_MIN_WIDTH, PANEL_WIDTH, clickAction, kanzoBase, taskUrl, branchName, plain, recentComments,
   relocate, buttonClick, roleLabel, detailError, boardUrl, spaceAccent, onColor, goalChildren } from "./factory.js";
 
@@ -190,6 +190,8 @@ export default class MissionControl extends View {
       this.newGoalSeen = at;
       if (shared(FACTORY)?.space) { setShared(VIEW, "factory"); this.openSheet(c); }
     }
+    // Redraw once a failed Merge can be tried again.
+    for (const f of this.failed.values()) if (!f.sendback && !f.retry && !mergeBlocked(f, Date.now())) { f.retry = true; c.notify(); }
     if (!this.pending.size) return;
     const results = shared(RESULTS) ?? {};
     for (const [key, p] of this.pending) {
@@ -197,7 +199,7 @@ export default class MissionControl extends View {
       if (!r) continue;
       this.pending.delete(key);
       if (p.kind === "goal") this.goalError = r.ok ? null : r.error ?? "The goal wasn't created";
-      else if (p.kind === "merge" && !r.ok) this.failed.set(key, { error: r.error ?? "Merge failed", sig: boardSig(shared(FACTORY_STATUS)) });
+      else if (p.kind === "merge" && !r.ok) this.failed.set(key, { error: r.error ?? "Merge failed", sig: boardSig(shared(FACTORY_STATUS)), at: Date.now() });
       else if (!r.ok) this.failed.set(key, { error: r.error ?? "Send back failed", sig: boardSig(shared(FACTORY_STATUS)), sendback: true });
       c.notify();
     }
@@ -525,7 +527,7 @@ export default class MissionControl extends View {
             .child(div().text_color(t.blocked).child(`−${q.stats.removed}`))))
           .when(Boolean(note), (el) => el.child(div().truncate().text_size(11.5).text_color(fail && !pend ? t.blocked : t.dim).child(note)))
           .child(h_flex().mt(2).gap(6).items_center()
-            .child(btn(`mc-merge-${q.ref}`, "Merge", "primary", !pend && !(fail && !fail.sendback), (cx) => this.merge(q, cx)))
+            .child(btn(`mc-merge-${q.ref}`, "Merge", "primary", !pend && !mergeBlocked(fail, Date.now()), (cx) => this.merge(q, cx)))
             .child(btn(`mc-changes-${q.ref}`, "Changes", null, true, (cx) => this.changes(q, cx)))
             .child(btn(`mc-back-${q.ref}`, "Send back", open ? "on" : null, !pend, (cx) => this.toggleSendBack(q, cx))))
           .when(open, (el) => el.child(h_flex().gap(6).items_center()

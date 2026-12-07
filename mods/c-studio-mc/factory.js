@@ -25,6 +25,11 @@ export const GOAL_WORDS = { running: "lead active", queued: "queued", waiting: "
 // The board without what changes on every pass, so a failed merge stays shown until the board itself moves.
 export const boardSig = (fs) => JSON.stringify([fs?.queue, fs?.working?.map((w) => [w.ref, w.role]), fs?.merge?.map((m) => [m.ref, m.stats]), fs?.needs, fs?.goals]);
 
+// A failed Merge stays disabled for a while, then can be tried again: its cause (a dirty main
+// checkout, no git identity) is often fixed outside the board, which wouldn't re-enable it.
+export const MERGE_RETRY_MS = 30_000;
+export const mergeBlocked = (fail, now) => Boolean(fail && !fail.sendback && now - (fail.at ?? 0) < MERGE_RETRY_MS);
+
 // Where the factory keeps a task's worktree (mods/c-studio-factory/launch.js worktreePath).
 export function worktreeFolder({ directory, home, repo, project, id }) {
   let root = typeof directory === "string" && directory.trim() ? directory : "~/.herdr/worktrees";

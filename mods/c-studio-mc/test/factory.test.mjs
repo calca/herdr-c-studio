@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { withRequest, workingNote, needsNote, boardSig, worktreeFolder, clickAction, kanzoBase, taskUrl, branchName, recentComments, relocate, buttonClick, roleLabel, detailError, boardUrl, spaceAccent, onColor, goalChildren } from "../factory.js";
+import { withRequest, workingNote, needsNote, boardSig, worktreeFolder, clickAction, kanzoBase, taskUrl, branchName, recentComments, relocate, buttonClick, roleLabel, detailError, boardUrl, spaceAccent, onColor, goalChildren, mergeBlocked, MERGE_RETRY_MS } from "../factory.js";
 
 test("withRequest keeps the requests already there", () => {
   const theirs = { id: "a", kind: "merge", ref: "p#1" };
@@ -117,4 +117,12 @@ test("goalChildren lists the goal's tasks with their column or status", () => {
     { project: "q", id: 5, title: "D", status: "todo", tags: ["g9"] },
   ];
   assert.deepEqual(goalChildren(tasks, "p", 9, { merge: [{ ref: "p#2" }] }).map((c) => [c.id, c.where]), [[2, "To merge"], [3, "Done"]]);
+});
+
+test("mergeBlocked: a failed merge can be tried again after a while; send-back failures never block it", () => {
+  const fail = { error: "Committer identity unknown", at: 1000 };
+  assert.equal(mergeBlocked(fail, 1000 + MERGE_RETRY_MS - 1), true);
+  assert.equal(mergeBlocked(fail, 1000 + MERGE_RETRY_MS), false);
+  assert.equal(mergeBlocked({ ...fail, sendback: true }, 1000), false);
+  assert.equal(mergeBlocked(undefined, 1000), false);
 });
