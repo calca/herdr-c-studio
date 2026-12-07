@@ -52,6 +52,9 @@ export async function ensureWorktree({ repo, root, task, exec, branch, path }) {
   return { path, branch };
 }
 
+// update_task replaces every tag; an agent that passes only the new one drops goal/g<id> (seen live).
+const KEEP_TAGS = "update_task replaces all tags: always pass the task's current tags too (like goal or g<id>), plus or minus the one you change.";
+
 export function workerPrompt(task, { branch, path }) {
   const goalTag = (task.tags ?? []).find((t) => /^g\d+$/.test(t));
   return [
@@ -61,7 +64,8 @@ export function workerPrompt(task, { branch, path }) {
     "Run the project's tests before you finish.",
     "When done, move the task to review with a handoff comment: Completed, Remaining, Verified, Next step.",
     `If you find more work, create a new task in project ${task.project} with create_task (use waits_on if it blocks this one${goalTag ? `, and tag it ${goalTag} too` : ""}) and keep going on yours.`,
-    "If you are stuck or need a decision from a human, move the task to review with tag ask and your question in the comment.",
+    "If you are stuck or need a decision from a human, move the task to review with tag ask and a comment whose first line is your question.",
+    KEEP_TAGS,
   ].join("\n");
 }
 
@@ -85,7 +89,8 @@ export function leadPrompt(goal, { branch, path }, { resume } = {}) {
     `Plan the goal as tasks in project ${goal.project}, tagged g${goal.id}, with priorities and waits_on, at most 15 tasks total.`,
     "Keep one comment titled Plan on the goal up to date with your plan and progress.",
     "When woken about a task that asks a question: if it is technical, answer it in a comment, remove the ask tag and move the task to todo; otherwise escalate it (set escalated true and tag it lead) for a human to decide.",
-    "When told all tasks merged, write a summary comment and move the goal to review with escalated true and tag finished.",
+    "When told all tasks merged, write a summary comment and move the goal to review with escalated true and tags goal,finished.",
+    KEEP_TAGS,
   ];
   if (resume) lines.splice(1, 0, "You are resuming: read the Plan comment first.");
   return lines.join("\n");

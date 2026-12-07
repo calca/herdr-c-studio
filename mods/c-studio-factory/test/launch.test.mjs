@@ -174,3 +174,11 @@ test("defaultBranch returns the local branch origin/HEAD points to", async () =>
     assert.equal(await defaultBranch(clone, exec), "origin/main");
   } finally { rm(origin, clone); }
 });
+
+test("worker and lead prompts say update_task replaces tags; the lead keeps goal when finishing", () => {
+  const wt = { branch: "b", path: "/w" };
+  const lead = leadPrompt({ project: "web", id: 33, ref: "web#33", title: "Ship X" }, wt, {});
+  for (const p of [workerPrompt({ ...task, tags: ["g33"] }, wt), lead]) assert.match(p, /replaces all tags/);
+  assert.ok(lead.includes("tags goal,finished"), lead);
+  assert.match(workerPrompt(task, wt), /first line is your question/);
+});

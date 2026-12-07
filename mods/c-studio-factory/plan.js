@@ -111,6 +111,12 @@ export function plan({ on, cap, tasks, sessions, agents, skip, now, counts = {} 
     actions.push({ kind: "route", task: t });
   }
 
+  // Kanzo's update_task replaces every tag, so a lead finishing its goal can drop `goal` (seen
+  // live), which hides the finished goal from Needs you. Put it back.
+  for (const t of list) {
+    if (t.status === "review" && t.tags.includes("finished") && !t.tags.includes("goal")) actions.push({ kind: "tag", task: t, add: ["goal"] });
+  }
+
   if (!on || tasks === null) return actions;
 
   const taken = new Set([...sessions.map((s) => s.ref), ...skip]);

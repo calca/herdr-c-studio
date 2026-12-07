@@ -305,3 +305,9 @@ test("a lead within the start grace with no agent is left alone", () => {
   const out = plan(state({ tasks: [goal], sessions: [s], agents: {} }));
   assert.deepEqual(out, []);
 });
+
+test("a finished goal that lost its goal tag gets it back, even when off", () => {
+  const g = task(5, { status: "review", escalated: true, human: true, tags: ["finished"] });
+  for (const on of [true, false]) assert.deepEqual(plan(state({ on, tasks: [g] })), [{ kind: "tag", task: g, add: ["goal"] }]);
+  assert.deepEqual(plan(state({ tasks: [{ ...g, tags: ["goal", "finished"] }] })), []);
+});
