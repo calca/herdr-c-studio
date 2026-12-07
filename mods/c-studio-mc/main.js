@@ -7,7 +7,7 @@ import { spaces, agents, panes, run, theme, shared, setShared, window, layoutOpt
 import { parsePrompt, keysFor } from "./prompt.js";
 import { withRequest, requestId, workingNote, needsNote, GOAL_WORDS, boardSig, worktreeFolder, mergeBlocked,
   PANEL_MIN_WIDTH, PANEL_WIDTH, clickAction, kanzoBase, taskUrl, branchName, plain, recentComments,
-  relocate, buttonClick, roleLabel, detailError, boardUrl, spaceAccent, onColor, goalChildren } from "./factory.js";
+  relocate, buttonClick, roleLabel, detailError, boardUrl, spaceAccent, onColor, goalChildren, noticeOf, NOTICE_MS } from "./factory.js";
 
 const SCOPE = "c-studio-mc.space";
 // The Factory (mods/c-studio-factory) runs its workers as agents; Mission Control is where it is watched.
@@ -122,6 +122,7 @@ export default class MissionControl extends View {
     this.pending = new Map();
     this.failed = new Map();
     this.goalError = null;
+    this.notice = null;
     this.newGoalSeen = 0;
     cx.timer.every(300, (c) => this.poll(c));
     // The card picked for the detail panel, and each task's detail while the panel is open.
@@ -199,7 +200,11 @@ export default class MissionControl extends View {
       if (!r) continue;
       this.pending.delete(key);
       if (p.kind === "goal") this.goalError = r.ok ? null : r.error ?? "The goal wasn't created";
-      else if (p.kind === "merge" && !r.ok) this.failed.set(key, { error: r.error ?? "Merge failed", sig: boardSig(shared(FACTORY_STATUS)), at: Date.now() });
+      else if (noticeOf(r)) {
+        const notice = { text: noticeOf(r) };
+        this.notice = notice;
+        c.timer.after(NOTICE_MS, (c2) => { if (this.notice === notice) { this.notice = null; c2.notify(); } });
+      } else if (p.kind === "merge" && !r.ok) this.failed.set(key, { error: r.error ?? "Merge failed", sig: boardSig(shared(FACTORY_STATUS)), at: Date.now() });
       else if (!r.ok) this.failed.set(key, { error: r.error ?? "Send back failed", sig: boardSig(shared(FACTORY_STATUS)), sendback: true });
       c.notify();
     }
@@ -708,7 +713,8 @@ export default class MissionControl extends View {
           .child(div().text_size(13).font_semibold().text_color(fg).child(project ?? "No project"))
           .child(div().text_size(12.5).text_color(t.muted).child(spaceName && spaceName !== project ? `${spaceName} · ${agentsLine}` : agentsLine))
           .when(Boolean(headError), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.blocked).child(headError)))
-          .when(!headError, (el) => el.child(div().flex_1()))
+          .when(!headError && Boolean(this.notice), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(this.notice.text)))
+          .when(!headError && !this.notice, (el) => el.child(div().flex_1()))
           .child(newGoalBtn)
           .child(settingsBtn("mc-factory-settings"))
           .child(div().id("mc-kanzo-board").size(28).flex_none().rounded(14).flex().items_center().justify_center().cursor_pointer()

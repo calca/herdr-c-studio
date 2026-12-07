@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { withRequest, workingNote, needsNote, boardSig, worktreeFolder, clickAction, kanzoBase, taskUrl, branchName, recentComments, relocate, buttonClick, roleLabel, detailError, boardUrl, spaceAccent, onColor, goalChildren, mergeBlocked, MERGE_RETRY_MS } from "../factory.js";
+import { withRequest, workingNote, needsNote, boardSig, worktreeFolder, clickAction, kanzoBase, taskUrl, branchName, recentComments, relocate, buttonClick, roleLabel, detailError, boardUrl, spaceAccent, onColor, goalChildren, mergeBlocked, MERGE_RETRY_MS, noticeOf } from "../factory.js";
 
 test("withRequest keeps the requests already there", () => {
   const theirs = { id: "a", kind: "merge", ref: "p#1" };
@@ -125,4 +125,10 @@ test("mergeBlocked: a failed merge can be tried again after a while; send-back f
   assert.equal(mergeBlocked(fail, 1000 + MERGE_RETRY_MS), false);
   assert.equal(mergeBlocked({ ...fail, sendback: true }, 1000), false);
   assert.equal(mergeBlocked(undefined, 1000), false);
+});
+
+test("noticeOf shows the note of a successful merge only", () => {
+  assert.equal(noticeOf({ ok: true, note: "merged, but cleanup failed: x" }), "merged, but cleanup failed: x");
+  assert.equal(noticeOf({ ok: true }), null);
+  assert.equal(noticeOf({ ok: false, error: "e", note: "n" }), null);
 });

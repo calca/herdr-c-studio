@@ -27,6 +27,10 @@ export const boardSig = (fs) => JSON.stringify([fs?.queue, fs?.working?.map((w) 
 
 // A failed Merge stays disabled for a while, then can be tried again: its cause (a dirty main
 // checkout, no git identity) is often fixed outside the board, which wouldn't re-enable it.
+// A merge that went through with something to tell (e.g. cleanup failed) is a calm, short-lived notice.
+export const NOTICE_MS = 8000;
+export const noticeOf = (r) => (r?.ok && r.note ? String(r.note) : null);
+
 export const MERGE_RETRY_MS = 30_000;
 export const mergeBlocked = (fail, now) => Boolean(fail && !fail.sendback && now - (fail.at ?? 0) < MERGE_RETRY_MS);
 
