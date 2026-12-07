@@ -347,7 +347,7 @@ export default class StudioFactory extends View {
     if (merged.result === "error") return { ok: false, error: merged.error };
     if (merged.result === "conflict") {
       // Escalated already: dropping `merge` moves the card from To merge to Needs you; back in review it gets reviewed again.
-      await kanzo.update(task.ref, { status: "review", escalated: true, tags: withTags(task, ["factory"]).filter((g) => g !== "merge"), comment: `Merge conflict with main: please resolve it on ${branch}, then move the card back to review.` });
+      await kanzo.update(task.ref, { status: "review", escalated: true, tags: withTags(task, ["factory"]).filter((g) => g !== "merge"), comment: `Merge conflict with main: please resolve it on ${branch}, then clear Escalated so a reviewer re-checks it (or move it to todo for a worker).` });
       return { ok: false, error: "Conflicts with main — moved to Needs you" };
     }
     let note;
