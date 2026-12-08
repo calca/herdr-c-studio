@@ -181,8 +181,8 @@ export default class WorkspaceStatus extends View {
     const update = shared(UPDATE);
     const list = agents();
     const count = (st) => list.filter(a => a.status === st).length;
-    const working = count("working"), needs = count("blocked");
-    const idle = list.length - working - needs;
+    const working = count("working"), needs = count("blocked"), ready = count("done");
+    const idle = list.length - working - needs - ready;
     // The Dock icon counts the agents waiting for you (set on change, as Herdr asks).
     // The Dock badge is opt-in (Settings › Look): macOS draws it big and red.
     const on = layoutOptions().dock_badge ?? settings().layouts?.["c-studio"]?.dock_badge ?? false;
@@ -193,8 +193,12 @@ export default class WorkspaceStatus extends View {
     const click = (el, id, action) => el.id(id).h(24).px(8).rounded(7).cursor_pointer()
       .hover((s) => s.bg(t.hover)).on_click((_e, cx) => action(cx));
     const label = (icon, text) => h_flex().gap(6).items_center().child(svg(`mods/workspace-chrome/${icon}.svg`).size(13)).child(text);
-    const pill = (id, color, text, match) => click(h_flex().gap(6).items_center(), id, () => this.goTo(match))
-      .child(div().size(6).rounded(3).bg(color)).child(div().text_color(color).child(text));
+    // The mark of each state, as the dock draws it: pulsing dot, spinner, solid dot, dim.
+    const mark = (st, color) => st === "working"
+      ? svg("mods/workspace-chrome/spinner.svg").size(11).flex_none().text_color(color).spin(1200)
+      : div().size(6).rounded(3).flex_none().bg(color).when(st === "blocked", (d) => d.loop("opacity", { from: 0.35, to: 1, period: 1400 }));
+    const pill = (id, st, color, text, match) => click(h_flex().gap(6).items_center(), id, () => this.goTo(match))
+      .child(mark(st, color)).child(div().text_color(color).child(text));
     return h_flex().size_full().px(8).gap(6).items_center().text_size(12.5).text_color(soft)
       // Where you are: machine › space › session, for when the dock is folded. Click: the dock.
       .when(Boolean(tab), el => el.child(click(h_flex().min_w(0).flex_shrink_1().gap(6).items_center(), "status-where", () => run("c-studio-dock.toggle")).tooltip("Spaces  ⌘B")
@@ -221,10 +225,11 @@ export default class WorkspaceStatus extends View {
       .when(Boolean(update?.latest && update.latest !== update.skipped), el => el.child(click(h_flex().gap(6).items_center(), "status-update",
         () => openOverlay({ mod: "c-studio-update", kind: "dialog", width: 520, height: 440 })).tooltip("What's new")
         .child(div().size(6).rounded(3).bg(t.accent)).child(div().text_color(t.accent).child(`C-Studio ${update.latest}`))))
-      .when(working > 0, el => el.child(pill("status-working", t.working, `${working} working`, (a) => a.status === "working")))
-      .when(needs > 0, el => el.child(pill("status-needs", t.blocked, `${needs} needs you`, (a) => a.status === "blocked")))
-      .when(idle > 0 || list.length === 0, el => el.child(pill("status-idle", soft, list.length === 0 ? "no agents" : `${idle} idle`,
-        (a) => a.status !== "working" && a.status !== "blocked")))
+      .when(needs > 0, el => el.child(pill("status-needs", "blocked", t.blocked, `${needs} needs you`, (a) => a.status === "blocked")))
+      .when(working > 0, el => el.child(pill("status-working", "working", t.working, `${working} working`, (a) => a.status === "working")))
+      .when(ready > 0, el => el.child(pill("status-ready", "done", t.done, `${ready} ready`, (a) => a.status === "done")))
+      .when(idle > 0 || list.length === 0, el => el.child(pill("status-idle", "idle", soft, list.length === 0 ? "no agents" : `${idle} idle`,
+        (a) => a.status !== "working" && a.status !== "blocked" && a.status !== "done")))
       .child(click(div(), "status-palette", () => run("mod.open", { name: "c-studio-palette" }))
         .flex().items_center().text_color(soft).child(this.hint(t)));
   }

@@ -8,7 +8,8 @@ import { parsePrompt, keysFor } from "./prompt.js";
 import { factoryDot, factoryIconColor, factoryShown, mixTint } from "./ctas.js";
 import { withRequest, requestId, workingNote, needsNote, GOAL_WORDS, boardSig, worktreeFolder, mergeBlocked,
   PANEL_MIN_WIDTH, PANEL_WIDTH, clickAction, kanzoBase, taskUrl, branchName, plain, recentComments,
-  relocate, buttonClick, roleLabel, detailError, boardUrl, spaceAccent, onColor, goalChildren, noticeOf, NOTICE_MS } from "./factory.js";
+  relocate, buttonClick, roleLabel, detailError, boardUrl, spaceAccent, onColor, goalChildren, noticeOf, NOTICE_MS, showDone, doneNote, leadNote, chipText } from "./factory.js";
+import { openReusingTab } from "./open-tab.js";
 
 const SCOPE = "c-studio-mc.space";
 // The Factory (mods/c-studio-factory) runs its workers as agents; Mission Control is where it is watched.
@@ -35,7 +36,7 @@ function level(t) {
 const COLUMNS = [
   ["blocked", "Needs you"],
   ["working", "Working"],
-  ["done", "Done"],
+  ["done", "Ready"],
 ];
 
 // As kit.js glass(): the dock's frosted fill.
@@ -182,7 +183,7 @@ export default class MissionControl extends View {
   // The task in Kanzo's board, or the project's board when no id is given.
   openKanzo(id) {
     const project = (shared(FACTORY) ?? {}).spaces?.[shared(FACTORY)?.space]?.project;
-    if (project) exec("open", [id != null ? taskUrl(this.kanzo, project, id) : boardUrl(this.kanzo, project)]).catch(() => {});
+    if (project) openReusingTab(exec, id != null ? taskUrl(this.kanzo, project, id) : boardUrl(this.kanzo, project));
   }
 
   // The palette's New goal…, and the factory's answers to this view's requests.
@@ -397,9 +398,11 @@ export default class MissionControl extends View {
       const repo = p?.cwd ? p.cwd.replace(/\/+$/, "").split("/").pop() || "/" : null;
       return repo ? (p.branch ? `${repo} · ${p.branch}` : repo) : `tab ${a.tab_index + 1}`;
     };
+    // One mark per state, as the dock and tab bar draw it: spinner, pulsing dot, solid dot, dim.
     const mark = (st, size) => st === "working"
       ? svg("mods/workspace-chrome/spinner.svg").size(size + 4).flex_none().text_color(t.working).spin(1200)
-      : div().size(size).rounded(size / 2).flex_none().bg(t[st] ?? t.dim);
+      : div().size(size).rounded(size / 2).flex_none().bg(t[st] ?? t.dim)
+        .when(st === "blocked", (d) => d.loop("opacity", { from: 0.35, to: 1, period: 1400 }));
 
     // Note which cards changed group since the last frame, so they can fade in.
     const seen = new Map(list.map((a) => [a.pane, a.status]));
@@ -470,12 +473,27 @@ export default class MissionControl extends View {
     const cardBase = (el, onClick, selected) => el.rounded(12)
       .bg(selected ? t.accent + "1a" : "#00000018").border(1).border_color(selected ? t.accent + "99" : fg + "14")
       .when(Boolean(onClick), (d) => d.cursor_pointer().hover((h) => h.bg(fg + "14")).on_mouse_down("left", stop).on_click((_e, cx) => onClick(cx)));
-    const taskCard = (id, q, note, noteColor, onClick, lead, selected) => cardBase(v_flex().id(id).w_full().flex_none().px(12).py(10).gap(5), onClick, selected)
+    // The goal a task belongs to, as a small chip on its card (not on the goal's own card or its lead's).
+    const goalChip = (q) => {
+      const g = !q.goal && q.role !== "lead" && q.g != null ? (fs?.goals ?? []).find((x) => x.id === q.g) : null;
+      if (!g) return null;
+      return h_flex().id(`mc-chip-${q.ref}`).flex_none().max_w(130).h(18).px(6).gap(4).items_center().rounded(9).bg(fg + "14").cursor_pointer()
+        .hover((h) => h.bg(fg + "1f")).text_size(11).text_color(t.muted)
+        .on_mouse_down("left", stop)
+        .on_click((_e, cx) => { cx.stop_propagation(); this.pick({ ref: g.ref, id: g.id, title: g.title, column: "goal", role: "lead" }, null, cx); })
+        .tooltip(g.title ?? g.ref)
+        .child(div().size(5).rounded(3).flex_none().bg(t.accent))
+        .child(div().truncate().child(chipText(g.title)));
+    };
+    const taskCard = (id, q, note, noteColor, onClick, lead, selected, badge) => cardBase(v_flex().id(id).w_full().flex_none().px(12).py(10).gap(5), onClick, selected)
       .child(h_flex().gap(8).items_center()
         .when(Boolean(lead), (el) => el.child(lead))
         .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().text_color(fg).child(q.title ?? q.ref))
+        .when(Boolean(badge), (el) => el.child(badge))
         .child(div().flex_none().text_size(11.5).font_medium().text_color(t.dim).child(`#${q.id}`)))
-      .when(Boolean(note), (el) => el.child(div().truncate().text_size(11.5).text_color(noteColor ?? t.muted).child(note)));
+      .when(Boolean(note) || Boolean(goalChip(q)), (el) => el.child(h_flex().gap(8).items_center()
+        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(noteColor ?? t.muted).child(note ?? ""))
+        .when(Boolean(goalChip(q)), (r) => r.child(goalChip(q)))));
     const column = (key, label, dot, cards, empty) => v_flex().id(`mc-col-${key}`).flex_1().min_w(0).gap(10)
       .child(h_flex().gap(8).items_center()
         .child(dot)
@@ -513,11 +531,23 @@ export default class MissionControl extends View {
         const next = relocate(this.selected, fs);
         if (!next) { this.selected = null; this.details.clear(); } else this.selected = next;
       }
+      // Done is the first column to go when the board gets narrow (as showDone says).
+      const done = showDone(this.width, wide && Boolean(this.selected));
       const isSel = (ref, column) => wide && this.selected?.ref === ref && this.selected?.column === column;
       const pickOf = (q, column, a, role) => (cx) => this.pick({ ref: q.ref, id: q.id, title: q.title, column, role: role ?? null }, a, cx);
       const working = (fs?.working ?? []).map((w) => {
         const a = w.terminal ? agentOf.get(w.terminal) : null;
         const st = a?.status ?? "working";
+        if (w.role === "lead") {
+          // The lead: an accent bar on the left edge and a LEAD badge; its second line names the goal it runs.
+          const goal = (fs?.goals ?? []).find((x) => x.id === w.g);
+          const badge = div().flex_none().h(16).px(6).flex().items_center().rounded(5).bg(t.accent + "26")
+            .text_size(10).font_semibold().text_color(t.accent).child("LEAD");
+          return taskCard(`mc-w-${w.ref}-${w.role}`, w, leadNote(goal, w.title), null,
+            pickOf(w, "working", a, w.role), mark(st, 7), isSel(w.ref, "working"), badge)
+            .relative().overflow_hidden()
+            .child(div().absolute().left(0).top(0).bottom(0).w(3).bg(t.accent));
+        }
         return taskCard(`mc-w-${w.ref}-${w.role}`, w, workingNote(w.role, sessionOf(w.ref, w.role)?.started, ago), null,
           pickOf(w, "working", a, w.role), mark(st, 7), isSel(w.ref, "working"));
       });
@@ -527,7 +557,7 @@ export default class MissionControl extends View {
       const sig = boardSig(fs);
       for (const [ref, f] of this.failed) if (f.sig !== sig) this.failed.delete(ref);
 
-      // Small buttons on a To merge card.
+      // Small buttons on a Review card.
       const btn = (id, label, kind, enabled, action) => div().id(id).h(24).px(10).flex().items_center().rounded(7).flex_none()
         .text_size(12).font_medium()
         .bg(kind === "primary" ? t.accent : kind === "on" ? fg + "26" : fg + "14")
@@ -550,7 +580,7 @@ export default class MissionControl extends View {
             .child(div().text_color(t.done).child(`+${q.stats.added}`))
             .child(div().text_color(t.blocked).child(`−${q.stats.removed}`))))
           .when(Boolean(note), (el) => el.child(div().truncate().text_size(11.5).text_color(fail && !pend ? t.blocked : t.dim).child(note)))
-          .child(h_flex().mt(2).gap(6).items_center()
+          .child(h_flex().mt(2).gap(6).flex_wrap().items_center()
             .child(btn(`mc-merge-${q.ref}`, "Merge", "primary", !pend && !mergeBlocked(fail, Date.now()), (cx) => this.merge(q, cx)))
             .child(btn(`mc-changes-${q.ref}`, "Changes", null, true, (cx) => this.changes(q, cx)))
             .child(btn(`mc-back-${q.ref}`, "Send back", open ? "on" : null, !pend, (cx) => this.toggleSendBack(q, cx))))
@@ -570,11 +600,13 @@ export default class MissionControl extends View {
         const frac = g.total ? Math.min(1, g.done / g.total) : 0;
         // Like a card: the detail panel when it fits, else the goal in Kanzo.
         const picked = isSel(g.ref, "goal");
+        // While its lead runs: a spinner for the dot, an accent border and a light accent tint.
+        const running = g.state === "running" && Boolean(lead);
         return h_flex().id(`mc-goal-${g.ref}`).h(30).pl(10).pr(12).gap(8).items_center().rounded(15).flex_none()
-          .bg(picked ? t.accent + "1a" : fg + "0d").border(1).border_color(picked ? t.accent + "99" : fg + "14")
+          .bg(picked ? t.accent + "1a" : running ? t.accent + "12" : fg + "0d").border(1).border_color(picked ? t.accent + "99" : running ? t.accent + "66" : fg + "14")
           .cursor_pointer().hover((h) => h.bg(fg + "14")).on_mouse_down("left", stop)
           .on_click((_e, cx) => this.pick({ ref: g.ref, id: g.id, title: g.title, column: "goal", role: "lead" }, null, cx))
-          .child(dot(goalColor(g.state)))
+          .child(running ? svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.accent).spin(1200) : dot(goalColor(g.state)))
           .child(div().max_w(220).truncate().text_size(12.5).font_medium().text_color(fg).child(g.title ?? g.ref))
           .child(div().w(60).h(4).flex_none().rounded(2).bg(fg + "1a").overflow_hidden()
             .child(div().h_full().w(Math.round(60 * frac)).rounded(2).bg(g.state === "finished" ? t.done : t.accent)))
@@ -626,11 +658,12 @@ export default class MissionControl extends View {
         .child(h_flex().gap(8).items_center().child(bar(lines[0])).child(div().flex_1()).child(bar(22)))
         .when(lines.length > 1, (d) => d.child(bar(lines[1], 7, fg + "12")));
       const SKELETON = [
+        ["needs", "Needs you", dot(fg + "26"), [[120, 110]]],
         ["queue", "Queue", ring(t.muted), [[150, 90], [120, 70], [170]]],
         ["working", "Working", dot(fg + "26"), [[140, 100], [110, 80]]],
-        ["merge", "To merge", dot(fg + "26"), [[160, 60], [130, 90]]],
-        ["needs", "Needs you", dot(fg + "26"), [[120, 110]]],
-      ];
+        ["merge", "Review", dot(fg + "26"), [[160, 60], [130, 90]]],
+        ["done", "Done", dot(fg + "26"), [[130, 60], [150, 60]]],
+      ].filter(([key]) => key !== "done" || done);
       const skeletonBoard = () => h_flex().id("mc-board-skeleton").flex_1().min_w(0).px(20).py(18).gap(16).items_start()
         .children(SKELETON.map(([key, label, d, cards]) => v_flex().id(`mc-sk-${key}`).flex_1().min_w(0).gap(10)
           .child(h_flex().gap(8).items_center().child(d).child(div().text_size(12).font_semibold().text_color(t.dim).child(label.toUpperCase())))
@@ -650,7 +683,7 @@ export default class MissionControl extends View {
         const children = isGoal && d.board ? goalChildren(d.board, project, sel.id, fs) : null;
         const tags = d.task?.tags ?? [];
         const role = isGoal ? (ses ? "lead" : null) : live.role ?? sel.role ?? ses?.role ?? (tags.includes("goal") ? "lead" : null);
-        const COLUMN_NAMES = { queue: "Queue", working: "Working", merge: "To merge", needs: "Needs you", goal: "Goal" };
+        const COLUMN_NAMES = { needs: "Needs you", queue: "Queue", working: "Working", merge: "Review", done: "Done", goal: "Goal" };
         const branch = ses?.branch ?? (sel.column === "working" || sel.column === "merge" ? branchName(project, sel.id, tags) : null);
         const stats = live.stats;
         const label = (text) => div().text_size(11).font_semibold().text_color(t.dim).child(text.toUpperCase());
@@ -753,15 +786,18 @@ export default class MissionControl extends View {
         .child(h_flex().id("mc-main").flex_1().min_h(0).items_start()
         .when(loading, (el) => el.child(skeletonBoard()))
         .when(!loading, (el) => el.child(h_flex().id("mc-board").flex_1().min_w(0).h_full().overflow_y_scroll().px(20).py(18).gap(16).items_start()
+          .child(column("needs", "Needs you", mark("blocked", 8),
+            (fs?.needs ?? []).map((q) => taskCard(`mc-n-${q.ref}`, q, needsNote(q), q.finished ? t.done : t.blocked,
+              pickOf(q, "needs", agentFor(q.ref)), null, isSel(q.ref, "needs"))), "All clear"))
           .child(column("queue", "Queue", ring(t.muted),
             (fs?.queue ?? []).map((q) => taskCard(`mc-q-${q.ref}`, q, q.waiting.length ? waitsOn(q) : "next", q.waiting.length ? t.dim : t.muted,
               pickOf(q, "queue", agentFor(q.ref)), null, isSel(q.ref, "queue"))),
             "Nothing to take"))
           .child(column("working", "Working", mark("working", 8), working, "Nobody working"))
-          .child(column("merge", "To merge", dot(t.done ?? t.accent), (fs?.merge ?? []).map(mergeCard), "Nothing to merge"))
-          .child(column("needs", "Needs you", dot(t.blocked),
-            (fs?.needs ?? []).map((q) => taskCard(`mc-n-${q.ref}`, q, needsNote(q), q.finished ? t.done : t.blocked,
-              pickOf(q, "needs", agentFor(q.ref)), null, isSel(q.ref, "needs"))), "All clear"))))
+          .child(column("merge", "Review", dot(t.accent), (fs?.merge ?? []).map(mergeCard), "Nothing to review"))
+          .when(done, (el) => el.child(column("done", "Done", mark("done", 8),
+            (fs?.done ?? []).map((q) => taskCard(`mc-d-${q.ref}`, q, doneNote(q.at, ago), t.dim,
+              pickOf(q, "done", null), null, isSel(q.ref, "done"))), "Nothing closed today")))))
         .when(!loading && wide && Boolean(this.selected), (el) => el.child(detailPanel())))
         .when(this.sheet, (el) => el.child(sheet()));
     };

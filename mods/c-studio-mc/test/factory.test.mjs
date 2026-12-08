@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { withRequest, workingNote, needsNote, boardSig, worktreeFolder, clickAction, kanzoBase, taskUrl, branchName, recentComments, relocate, buttonClick, roleLabel, detailError, boardUrl, spaceAccent, onColor, goalChildren, mergeBlocked, MERGE_RETRY_MS, noticeOf } from "../factory.js";
+import { withRequest, workingNote, needsNote, boardSig, worktreeFolder, clickAction, kanzoBase, taskUrl, branchName, recentComments, relocate, buttonClick, roleLabel, detailError, boardUrl, spaceAccent, onColor, goalChildren, mergeBlocked, BOARD_COLUMNS, showDone, doneNote, leadNote, chipText, MERGE_RETRY_MS, noticeOf } from "../factory.js";
 
 test("withRequest keeps the requests already there", () => {
   const theirs = { id: "a", kind: "merge", ref: "p#1" };
@@ -60,6 +60,30 @@ test("recentComments are newest first, few and short", () => {
   assert.ok(long.endsWith("…"));
 });
 
+test("the board reads Needs you, Queue, Working, Review, Done", () => {
+  assert.deepEqual(BOARD_COLUMNS, ["needs", "queue", "working", "merge", "done"]);
+});
+
+test("a task that left Review for Done is followed into Done", () => {
+  const sel = { ref: "p#1", id: 1, title: "T", column: "merge", role: null };
+  assert.equal(relocate(sel, { merge: [], done: [{ ref: "p#1", title: "T" }] }).column, "done");
+});
+
+test("Done is the first column to go when the board is narrow", () => {
+  assert.equal(showDone(1440, false), true);
+  assert.equal(showDone(1440, true), false);
+  assert.equal(showDone(1760, true), true);
+  assert.equal(showDone(1380, false), true);
+  assert.equal(showDone(1300, false), false);
+  assert.equal(showDone(undefined, false), false);
+});
+
+test("doneNote says how long ago a task was closed", () => {
+  const ago = (ms) => `${Math.round((Date.parse("2026-12-07T12:00:00Z") - ms) / 3600000)}h`;
+  assert.equal(doneNote("2026-12-07T09:00:00Z", ago), "closed 3h ago");
+  assert.equal(doneNote(null, ago), "closed");
+});
+
 test("relocate follows the selected task across columns and drops it when gone", () => {
   const sel = { ref: "p#1", id: 1, title: "T", column: "merge", role: null };
   const board = { queue: [], working: [], merge: [{ ref: "p#1", title: "T" }], needs: [] };
@@ -116,7 +140,7 @@ test("goalChildren lists the goal's tasks with their column or status", () => {
     { project: "p", id: 4, title: "C", status: "todo", tags: ["g10"] },
     { project: "q", id: 5, title: "D", status: "todo", tags: ["g9"] },
   ];
-  assert.deepEqual(goalChildren(tasks, "p", 9, { merge: [{ ref: "p#2" }] }).map((c) => [c.id, c.where]), [[2, "To merge"], [3, "Done"]]);
+  assert.deepEqual(goalChildren(tasks, "p", 9, { merge: [{ ref: "p#2" }] }).map((c) => [c.id, c.where]), [[2, "Review"], [3, "Done"]]);
 });
 
 test("mergeBlocked: a failed merge can be tried again after a while; send-back failures never block it", () => {
@@ -131,4 +155,11 @@ test("noticeOf shows the note of a successful merge only", () => {
   assert.equal(noticeOf({ ok: true, note: "merged, but cleanup failed: x" }), "merged, but cleanup failed: x");
   assert.equal(noticeOf({ ok: true }), null);
   assert.equal(noticeOf({ ok: false, error: "e", note: "n" }), null);
+});
+
+test("a lead's second line names its goal and progress; chips cut long goal titles", () => {
+  assert.equal(leadNote({ title: "Sin Funcation", done: 1, total: 3 }, "x"), "Sin Funcation · 1/3 · listening");
+  assert.equal(leadNote(undefined, "Goal"), "Goal · listening");
+  assert.equal(chipText("Add a divide function"), "Add a divide fu…");
+  assert.equal(chipText("Short"), "Short");
 });

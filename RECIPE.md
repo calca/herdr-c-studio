@@ -1,6 +1,6 @@
 # C-Studio
 
-A calm, focused studio for Herdr.app: a macOS-style window for coding agents. A single rounded tab tray runs along the top. A spaces dock sits on the left: pinned on a big monitor, folded into an icon strip on a laptop. The terminal panes have soft edges, and a quiet status bar runs along the bottom. Warm light and dark themes follow the system. Agent status (working, needs you, done) shows as dots and spinners everywhere, and ⌘J jumps to the next agent waiting on you.
+A calm, focused studio for Herdr.app: a macOS-style window for coding agents. A single rounded tab tray runs along the top. A spaces dock sits on the left: pinned on a big monitor, folded into an icon strip on a laptop. The terminal panes have soft edges, and a quiet status bar runs along the bottom. Warm light and dark themes follow the system. Agent status (needs you, working, ready) shows as dots and spinners everywhere, and ⌘J jumps to the next agent waiting on you.
 
 ![C-Studio](preview.png)
 
@@ -29,7 +29,7 @@ Top to bottom:
   - **Side panel (hidden by default, 280–700 px, radius 16, no outline).** Herdr's own `files` and `changes` panels with `props: {bare: true}` (no border, radius or background of their own; 32 px header), so they sit on the panel's glass. The Tasks header matches them.
 - **Status bar (36 px).**
   - Where you are: a monitor icon and "Mac" (a remote space: a server icon and the machine name) › space dot and name › session title. Click it to show or hide the spaces dock.
-  - Working, needs-you and idle counts.
+  - Counts in the state order: needs you, working, ready, idle (ready is separate from idle), each with its mark.
   - With the Dock badge option on, the app's Dock icon shows how many agents need you (`setBadge`; text only, the red macOS badge).
   - The branch, with ↑ahead ↓behind.
   - +N −M diff stats for the focused pane's repo.
@@ -37,24 +37,32 @@ Top to bottom:
 Themes:
 - `c-studio-dark`: background `#262624`, chrome `#1f1e1d`, accent `#d97757`.
 - `c-studio-light`: warm off-white.
-- Working is amber, blocked is lavender, done is green.
+- Working is amber, blocked is lavender, done (ready) is green.
 - Fonts: SF Mono 14 for the terminal, Geist for the UI.
 - Terminal padding is 16×14.
 - Twelve accent variants, `c-studio-{dark,light}-{blue,green,orange,pink,teal,violet}`, differ only in `accent`/`cursor`/`selection`. `c-studio-status` switches to the variant that matches the focused space's color, so the focus border follows the space.
 
 ## How it behaves
 
-- **Agent status:**
-  - **Working:** a spinning `workspace-chrome/spinner.svg` in the `working` color.
-  - **Blocked (needs you):** a lavender dot pulsing in opacity (1.4 s).
-  - **Done:** a green dot.
-  - **Idle:** a dim dot.
-  - In the status bar, clicking working / needs you / idle cycles focus through those agents.
+- **State vocabulary.** One word, one order, one color and one mark per state, in the dock, tab bar, switcher, status bar, Mission Control and the Factory board. Order: Needs you, (Queue,) Working, Ready / Review, Done, Idle.
+
+  | State | Herdr session status | Kanzo status → Factory column | Color | Mark |
+  |---|---|---|---|---|
+  | Needs you | `blocked` | escalated task (not approved), finished goal → **Needs you** | `blocked` | dot pulsing in opacity (1.4 s) |
+  | Queue | – | `todo`, ready (not human, no `waits_on`, not a goal) → **Queue** | muted | ring |
+  | Working | `working` | `doing`, and a reviewer in progress → **Working** | `working` | spinning `workspace-chrome/spinner.svg` |
+  | Ready (a session) | `done`: the agent finished its turn | – | `done` | solid dot |
+  | Review | – | `review` + escalated + tag `merge` (approved) → **Review** | factory accent (space color, else theme accent) | solid dot |
+  | Done (a task) | – | `done`, closed in the last 24 h → **Done** | `done` | solid dot |
+  | Idle | `idle` | – | dim | none / dim dot |
+
+  A session's "ready" means only that the agent finished its turn; a task's "done" means its work is merged or closed. The Factory board's internal names are unchanged (`merge`, `toMerge`, `needs`, `queue`, `working`) plus the new `done`; only the words differ ("To merge" is now Review).
+  - In the status bar, clicking needs you / working / ready / idle cycles focus through those agents.
   - ⌘J goes to the next blocked agent in any space.
 - **Dock:**
   - ⌘B pins or unpins it. It auto-pins when the window is ≥1500 px wide and folds below 1400 px.
   - Dragging the sidebar edge resizes it (220–520 px, remembered). Narrowing it past the minimum folds it.
-  - Clicking the active space collapses its tabs. A collapsed space shows a spinner + count of working agents and a dot + count of done agents. Double-click is ignored.
+  - Clicking the active space collapses its tabs. A collapsed space shows a spinner + count of working agents and a dot + count of ready agents. Double-click is ignored.
   - Right-click a space for color and Rename…
   - Drag tabs to reorder them, or drop one on another space to move it (the process keeps running).
   - Hovering a tab shows ×.
@@ -70,7 +78,7 @@ Themes:
   - ⌘R renames and ⌘⌫ closes the selected item; ↵ on a parked terminal resumes it as a tab.
   - "Move tab to …" moves the focused tab to another space.
   - "Copy last answer" (when the focused pane is an agent) reads the screen with `hc read` and copies the agent's last reply: `answer.js` (`lastAnswer(text, program)`, Copilot CLI and Claude Code) drops the input box, footer and tool output, rejoins wrapped lines and dedents. Tests: `node --test` in `mods/c-studio-palette`.
-  - With an empty query, tabs are sorted by Status (needs you, done, working, the rest), Recent (the ctrl+tab order, the current tab last) or A–Z. Switch with a click or tab / shift+tab; the choice is kept in `c-studio-palette.sort`.
+  - With an empty query, tabs are sorted by Status (needs you, working, ready, the rest), Recent (the ctrl+tab order, the current tab last) or A–Z. Switch with a click or tab / shift+tab; the choice is kept in `c-studio-palette.sort`.
 - **Pinned tabs (⌃⌘P, `c-studio-tabs.pin`):**
   - Pin from ⌃⌘P, the right-click menu (`c-studio-menu`, which replaces Herdr's tab menu) or "Pin tab" in the palette. The list is `c-studio.pinned`.
   - Pinning runs `tab.move` to the front of the space, after the other pinned tabs, so ⌘1–9 and prev / next follow. `keepPinnedFirst()` in `c-studio-tabs` moves a pinned tab back if a drag leaves it behind.
@@ -102,7 +110,7 @@ Themes:
   - Leads listen: the engine diffs the board each tick and writes wake-ups (approved, merged, sent back with your comment, asks, answered by you, all tasks merged) to `c-studio-factory.inbox` per goal, then types them into the idle lead's terminal with `hc send`. `c-studio-factory.counts` keeps the review rounds per task.
   - Requests: Mission Control appends `{id, kind: goal|merge|sendback, …}` to `c-studio-factory.requests`. The leading engine handles them and writes `c-studio-factory.results[id]` `{ok, error}`. Merge (`merge.js`, in the space folder): `git merge --no-ff --no-edit factory/<project>-<id>` (on failure `git merge --abort`), then `git worktree remove --force` and `git branch -D`, then the task goes to done.
   - Mission Control: header round buttons at the top left, as in the tab bar (38 px, 4 gap, left padding 96 under the macOS traffic lights, else 16; header `pt` 0 so they sit at the tab bar's y): layers = back to the space, grid = Agents, kanban = Factory (only once a factory project is set; space color when the factory is on, dot as in the tab bar); the current view is tinted like an active tab. Helpers are in `ctas.js`, a copy of the tab bar's `factory-button.js` (mods can't import across folders; shared key `c-studio-mc.view`, `f`, commands `c-studio-mc.agents` / `c-studio-mc.factory`; the tab bar's Factory button opens the Factory view); worker cards carry their task's `#id`.
-  - Factory view: a goals row (one pill per goal with done/total; click → detail), cards → a right-side detail panel (description, comments, Open session / Open in Kanzo; below `PANEL_MIN_WIDTH` 1280 px a click opens the session, or Kanzo). To merge cards have Changes (the agent's tab, or `tab.new` in the worktree), Merge and Send back…; Needs you cards are labelled from the lead / from the factory. A button next to the on/off toggle opens the Kanzo board. The accent is the factory project's space color (`space.colors`, else the theme's). ⌘N (`c-studio-mc.new-goal`, `keys.json` layout `c-studio-mc`) opens the New goal sheet.
+  - Factory view: a goals row (one pill per goal with done/total; click → detail), cards → a right-side detail panel (description, comments, Open session / Open in Kanzo; below `PANEL_MIN_WIDTH` 1280 px a click opens the session, or Kanzo). Review cards have Changes (the agent's tab, or `tab.new` in the worktree), Merge and Send back…; Needs you cards are labelled from the lead / from the factory. The board runs Needs you → Queue → Working → Review → Done. Done lists the project's Kanzo tasks with status done and `updated_at` within the last 24 h, newest first, at most 8, goals left out (`doneOf` in `engine.js`); its cards say "closed 3h ago". Done is the first column to go when the board gets too narrow for five columns of 250 px, the width of a Review card's buttons (`showDone` in `c-studio-mc/factory.js`: below about 1380 px, or 1760 px with the detail panel open); the Review buttons wrap if still short. A goal running a lead shows a spinner and an accent border on its pill; the lead is always first in Working with a LEAD badge, an accent bar and "<goal> · done/total · listening"; every card of a goal's task (tag `g<id>`, carried as `g` on the board cards) has a chip with the goal title that selects the goal. A button next to the on/off toggle opens the Kanzo board. Kanzo links (here and in Tasks) go through `open-tab.js` (twin in `c-studio-mc` and `c-studio-tasks`): with a scriptable default browser (Chromium family or Safari, read from LaunchServices) an AppleScript points the first tab already on the same origin at the new URL; else `open`. The accent is the factory project's space color (`space.colors`, else the theme's). ⌘N (`c-studio-mc.new-goal`, `keys.json` layout `c-studio-mc`) opens the New goal sheet.
 - **Status bar:** clicking the branch copies it; ↑ pushes, ↓ runs `git pull --ff-only`.
 - **Update notice:** `install.sh` writes `c-studio.json` (`version`, and `source` when installed from a git clone). Every 6 hours `c-studio-status` reads the `v*` tags of that clone (`git fetch --tags`), else GitHub's tags API, and shows ● C-Studio x.y.z when one is newer. The pill opens `c-studio-update`: the CHANGELOG sections since the installed version; Update runs `git pull --ff-only` and `install.sh` (without a clone it opens the release page); Later skips that version.
 - **⌘-click links (`c-studio-links`):** a code file opens in VS Code at the clicked line (`vscode://file/<path>:<line>:<col>`; from Herdr's `link.line`/`link.column`, so `src/app.ts:42:7`; Herdr skips bare filenames like `app.ts:42` and strips `(42,7)`, which then opens at the top); images and PDFs open in Quick Look (`qlmanage -p`, in the background). Remote terminals, URLs and other files pass to Herdr.

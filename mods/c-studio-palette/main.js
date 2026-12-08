@@ -108,7 +108,7 @@ export default class StudioPalette extends View {
       kind: "tab", key: `tab:${c.id}`, id: c.id, label: name, sub: w.name, status: c.status, here: w.active && c.active, pinned: isPinned(c.id),
       go: () => run("tab.select", { id: c.id }),
     }));
-    const rank = { blocked: 0, done: 1, working: 2 };
+    const rank = { blocked: 0, working: 1, done: 2 };
     const sort = this.sort();
     // Recent follows the ctrl+tab order, minus the tab you're already on.
     const mru = (shared("c-studio.recent") ?? []).filter((id) => !tabs.some((x) => x.id === id && x.here));
@@ -198,7 +198,7 @@ export default class StudioPalette extends View {
     if (this.at >= this.top + VISIBLE) this.top = this.at - VISIBLE + 1;
     const shown = items.slice(this.top, this.top + VISIBLE);
 
-    const dot = (st) => div().w(14).flex_none().text_color(t[st] ?? t.dim).child(st === "idle" ? "○" : st ? "●" : "·");
+    const dot = (st) => div().w(14).flex_none().text_color(t[st] ?? t.dim).child(st && st !== "idle" ? "●" : "·");
     const row = (item, i) => {
       const on = this.top + i === this.at;
       return h_flex().id(`sp-${this.top + i}`).h(ROW_H).mx(6).px(12).gap(12).items_center().rounded(10).cursor_pointer()

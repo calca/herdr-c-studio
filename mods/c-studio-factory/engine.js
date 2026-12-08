@@ -1,5 +1,5 @@
 // Pure helpers for the engine loop in main.js.
-import { goalsOf, leadCap } from "./goals.js";
+import { goalsOf, leadCap, goalOf } from "./goals.js";
 
 export function agentMap(list) {
   const map = {};
@@ -32,8 +32,8 @@ export function parseDo(result) {
 // The tab of a terminal, when the reply names only the terminal (panes() entries).
 export const findTab = (panes, terminal) => panes.find((p) => p.terminal === terminal)?.tab ?? null;
 
-export function buildStatus({ on, sessions, cap, tasks, error, stats, summaries, results }) {
-  const board = boardOf(tasks, sessions, stats, summaries);
+export function buildStatus({ on, sessions, cap, tasks, error, stats, summaries, results, now }) {
+  const board = boardOf(tasks, sessions, stats, summaries, now);
   return {
     // `loaded`: built from a real board read (Mission Control shows a skeleton until then).
     on: !!on, running: (sessions ?? []).length, cap, error: error ?? null, loaded: Array.isArray(tasks), ...board,
@@ -41,22 +41,37 @@ export function buildStatus({ on, sessions, cap, tasks, error, stats, summaries,
   };
 }
 
-// Mission Control's Factory board: Queue (ready todo tasks), Working (one card per live session),
-// To merge (approved work waiting on you) and Needs you (escalated tasks and finished goals).
+// Mission Control's Factory board, in this order: Needs you (escalated tasks and finished goals),
+// Queue (ready todo tasks), Working (one card per live session), Review (approved work waiting on
+// you; `merge` / `toMerge` internally) and Done (tasks closed in the last day).
 const COLUMN_MAX = 8;
-const card = (t) => ({ ref: t.ref, id: t.id, title: t.title, human: t.human, escalated: t.escalated, waiting: t.waiting });
+export const DONE_WINDOW_MS = 24 * 3600 * 1000;
+// `g`: the id of the goal a task belongs to (its g<id> tag), for the goal chip on its card.
+const gOf = (t) => (goalOf(t) === null ? {} : { g: goalOf(t) });
+const card = (t) => ({ ref: t.ref, id: t.id, title: t.title, human: t.human, escalated: t.escalated, waiting: t.waiting, ...gOf(t) });
 const order = (a, b) => a.priority - b.priority || a.position - b.position;
 
 // Who asks: a tag on the task, read straight off instead of fetching a comment.
 const from = (t) => (t.tags.includes("lead") ? "lead" : t.tags.includes("factory") ? "factory" : "worker");
 const needCard = (t) => {
-  const c = { ref: t.ref, id: t.id, title: t.title, from: from(t) };
+  const c = { ref: t.ref, id: t.id, title: t.title, from: from(t), ...gOf(t) };
   if (t.tags.includes("goal")) c.goal = true;
   return c;
 };
 const finishedCard = (g) => ({ ref: g.ref, id: g.id, title: g.title, from: "lead", goal: true, finished: true });
 
-export function boardOf(tasks, sessions, stats, summaries) {
+// Done: closed within the last 24 h (Kanzo's updated_at), newest first, at most COLUMN_MAX. Goals are
+// left out: a finished goal already shows in Needs you.
+export function doneOf(tasks, now = Date.now()) {
+  return (tasks ?? []).filter((t) => t.status === "done" && !t.tags.includes("goal"))
+    .map((t) => ({ t, at: Date.parse(t.updatedAt ?? "") }))
+    .filter(({ at }) => Number.isFinite(at) && now - at <= DONE_WINDOW_MS)
+    .sort((a, b) => b.at - a.at)
+    .slice(0, COLUMN_MAX)
+    .map(({ t }) => ({ ref: t.ref, id: t.id, title: t.title, at: t.updatedAt, ...gOf(t) }));
+}
+
+export function boardOf(tasks, sessions, stats, summaries, now = Date.now()) {
   const taken = new Set((sessions ?? []).map((s) => s.ref));
   const all = tasks ?? [];
   const byRef = new Map(all.map((t) => [t.ref, t]));
@@ -64,10 +79,13 @@ export function boardOf(tasks, sessions, stats, summaries) {
   const queue = all.filter((t) => t.status === "todo" && !t.human && !t.tags.includes("goal") && !taken.has(t.ref))
     .sort((a, b) => (a.waiting.length > 0) - (b.waiting.length > 0) || order(a, b));
 
-  const working = (sessions ?? []).map((s) => ({ ref: s.ref, id: s.id, title: byRef.get(s.ref)?.title ?? s.ref, role: s.role, terminal: s.terminal ?? null }));
+  // Leads first: the goal's lead is the agent to find at a glance. A lead's `g` is its own goal.
+  const working = (sessions ?? []).map((s) => ({ ref: s.ref, id: s.id, title: byRef.get(s.ref)?.title ?? s.ref, role: s.role, terminal: s.terminal ?? null,
+    ...(s.role === "lead" ? { g: s.goal ?? s.id } : gOf(byRef.get(s.ref) ?? { tags: [] })) }))
+    .sort((a, b) => (b.role === "lead") - (a.role === "lead"));
 
   const merge = all.filter((t) => t.status === "review" && t.escalated && t.tags.includes("merge")).sort(order)
-    .map((t) => ({ ref: t.ref, id: t.id, title: t.title, summary: summaries?.[t.ref] ?? null, stats: stats?.[t.ref] ?? null }));
+    .map((t) => ({ ref: t.ref, id: t.id, title: t.title, summary: summaries?.[t.ref] ?? null, stats: stats?.[t.ref] ?? null, ...gOf(t) }));
 
   const needs = [
     ...all.filter((t) => t.escalated && t.status === "review" && !t.tags.includes("merge") && !t.tags.includes("finished")).sort(order).map(needCard),
@@ -76,7 +94,7 @@ export function boardOf(tasks, sessions, stats, summaries) {
 
   return {
     queue: queue.slice(0, COLUMN_MAX).map(card), working: working.slice(0, COLUMN_MAX),
-    merge: merge.slice(0, COLUMN_MAX), needs: needs.slice(0, COLUMN_MAX), toMerge: merge.length,
+    merge: merge.slice(0, COLUMN_MAX), needs: needs.slice(0, COLUMN_MAX), toMerge: merge.length, done: doneOf(all, now),
   };
 }
 

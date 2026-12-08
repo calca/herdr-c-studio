@@ -12,6 +12,15 @@ export function workingNote(role, started, ago) {
   return started ? `${r} · ${ago(started)}` : `${r} · starting`;
 }
 
+// A lead card's second line: the goal it runs, its progress, and what it is doing.
+export const leadNote = (goal, title) => `${goal?.title ?? title} · ${goal ? `${goal.done}/${goal.total} · ` : ""}listening`;
+
+// The goal chip's text: the goal's title cut to about 16 characters.
+export const chipText = (title, max = 16) => {
+  const s = String(title ?? "").trim();
+  return s.length > max ? s.slice(0, max - 1).trimEnd() + "…" : s;
+};
+
 // Who a Needs-you card is waiting on.
 export function needsNote(q) {
   if (q.finished) return "goal finished";
@@ -74,7 +83,19 @@ export function recentComments(comments, count = 3, max = 280) {
   });
 }
 
-export const BOARD_COLUMNS = ["queue", "working", "merge", "needs"];
+// Board order is Needs you, Queue, Working, Review (`merge`), Done.
+export const BOARD_COLUMNS = ["needs", "queue", "working", "merge", "done"];
+
+// The board's width (window minus panel margins and padding, and the detail panel when open); Done is the
+// first column to go when five of them would be cramped. 250: a Review card's Merge · Changes · Send back row.
+export const COLUMN_MIN = 250;
+export const showDone = (width, panelOpen) => (width ?? 0) - 64 - (panelOpen ? PANEL_WIDTH + 20 : 0) >= 5 * COLUMN_MIN + 4 * 16;
+
+// What a Done card says under its title.
+export const doneNote = (at, ago) => {
+  const ms = Date.parse(at ?? "");
+  return Number.isNaN(ms) ? "closed" : `closed ${ago(ms)} ago`;
+};
 // Follows the selected card as its task moves on the board: the same column (and role) when it is
 // still there, else wherever it went; null once it has left the board (the panel closes).
 export function relocate(selected, status) {
@@ -125,7 +146,7 @@ export function onColor(hex) {
 }
 
 // A goal's tasks (tagged g<id>), each with where it is: its board column, else its Kanzo status.
-const COLUMN_LABELS = { queue: "Queue", working: "Working", merge: "To merge", needs: "Needs you" };
+const COLUMN_LABELS = { needs: "Needs you", queue: "Queue", working: "Working", merge: "Review", done: "Done" };
 const STATUS_LABELS = { todo: "To do", doing: "Doing", review: "Review", done: "Done" };
 export function goalChildren(tasks, project, goalId, status) {
   return (tasks ?? [])

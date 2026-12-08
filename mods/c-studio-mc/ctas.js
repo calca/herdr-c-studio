@@ -3,7 +3,7 @@
 // (Herdr mods can't import across folders), so keep them in step.
 
 // The Factory button's dot: "error" when the factory reports one, "attention" when something
-// waits for you (To merge + Needs you), else "none".
+// waits for you (Review + Needs you), else "none".
 export function factoryDot(status) {
   if (status?.error) return "error";
   return (status?.toMerge ?? 0) + (status?.needs?.length ?? 0) > 0 ? "attention" : "none";

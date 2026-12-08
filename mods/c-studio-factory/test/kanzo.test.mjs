@@ -7,7 +7,7 @@ const make = (fetch) => createKanzo({ base: "http://k", fetch });
 
 test("board keeps one project and normalizes missing fields", async () => {
   const k = make(async () => ok({ tasks: [
-    { id: 7, project: "a", title: "x", status: "todo", tags: "p1, q" },
+    { id: 7, project: "a", title: "x", status: "todo", tags: "p1, q", updated_at: "2026-12-01T10:00:00Z" },
     { id: 8, project: "b", title: "y", status: "todo" },
   ] }));
   const t = await k.board("a");
@@ -17,6 +17,7 @@ test("board keeps one project and normalizes missing fields", async () => {
   assert.deepEqual(t[0].waiting, []);
   assert.deepEqual(t[0].tags, ["p1", "q"]);
   assert.equal(t[0].ref, "a#7");
+  assert.equal(t[0].updatedAt, "2026-12-01T10:00:00Z");
 });
 
 test("toTask returns description, empty string when absent", async () => {

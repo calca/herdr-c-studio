@@ -15,7 +15,7 @@ function toTask(t) {
   return {
     id: t.id, ref: `${t.project}#${t.id}`, project: t.project, title: t.title, status: t.status,
     tags: toTags(t.tags), human: !!t.human, escalated: !!t.escalated, priority: t.priority ?? 2,
-    position: t.position ?? 0, waiting: t.waiting_on ?? [], description: t.description ?? "",
+    position: t.position ?? 0, waiting: t.waiting_on ?? [], description: t.description ?? "", updatedAt: t.updated_at ?? null,
   };
 }
 

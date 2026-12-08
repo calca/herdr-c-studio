@@ -9,7 +9,7 @@ const RECENT = "c-studio.recent";
 const SWITCH = "c-studio-switch";
 const ROW_H = 44;
 const VISIBLE = 9;
-const STATUS = { working: "Working", blocked: "Needs you", done: "Done" };
+const STATUS = { working: "Working", blocked: "Needs you", done: "Ready" };
 
 export default class StudioSwitch extends View {
   init(_props, cx) {
@@ -76,7 +76,9 @@ export default class StudioSwitch extends View {
         .when(on, (el) => el.bg(t.foreground + "1a"))
         .hover((s) => s.bg(t.foreground + "14"))
         .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); setShared(SWITCH, { ...(shared(SWITCH) ?? {}), step: n }); this.finish(true); })
-        .child(div().w(8).flex_none().flex().justify_center().child(st && st !== "idle" ? div().size(6).rounded(3).bg(t[st] ?? t.dim) : div()))
+        .child(div().w(10).flex_none().flex().items_center().justify_center().child(st === "working"
+          ? svg("mods/workspace-chrome/spinner.svg").size(10).text_color(t.working).spin(1200)
+          : st && st !== "idle" ? div().size(6).rounded(3).bg(t[st] ?? t.dim).when(st === "blocked", (d) => d.loop("opacity", { from: 0.35, to: 1, period: 1400 })) : div()))
         .child(div().w(18).flex_none().flex().justify_center().when(Boolean(item.program?.icon), (el) => el.child(programIcon(item.program, 15, on ? t.foreground : t.muted))))
         .child(div().flex_1().min_w(0).truncate().text_size(14).text_color(on ? t.foreground : t.muted).when(on, (d) => d.font_semibold()).child(item.name))
         .when(isPinned(item.id), (el) => el.child(svg("mods/workspace-chrome/pin.svg").size(12).flex_none().text_color(t.dim)))

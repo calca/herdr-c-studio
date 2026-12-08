@@ -248,7 +248,7 @@ export default class Tabs extends View {
         .when(["working", "blocked", "done"].includes(c.status), el => el.child(div().size(14).flex_none().flex().items_center().justify_center()
           .child(c.status === "working"
             ? svg("mods/workspace-chrome/spinner.svg").size(14).text_color(t.working).spin(1200)
-            : div().size(6).rounded(3).bg(t[c.status]))))
+            : div().size(6).rounded(3).bg(t[c.status]).when(c.status === "blocked", (d) => d.loop("opacity", { from: 0.35, to: 1, period: 1400 })))))
         .when(Boolean(program?.icon), el => el.child(programIcon(program, 16, c.active ? spaceColor(t, space) : t.muted)))
         .when(pin && !program?.icon, el => el.child(svg("mods/workspace-chrome/pin.svg").size(14)))
         .when(!pin && (!compact || c.active), el => el.child(div().max_w(170).truncate().child(name)))

@@ -6,6 +6,7 @@ import { v_flex, h_flex, TextareaState, Textarea, Scrollbar } from "gpui-base";
 import { theme, exec, readTextFile, home, appHome, shared, setShared, focused, spaces, layoutOptions } from "herdr";
 import { PROVIDERS, pickProvider } from "./providers/index.js";
 import { sendToChat, newSession, chatTarget } from "./agent.js";
+import { openReusingTab } from "./open-tab.js";
 
 const ICON = (n) => `mods/c-studio-tasks/${n}.svg`;
 const CHROME = (n) => `mods/workspace-chrome/${n}.svg`;
@@ -217,7 +218,7 @@ export default class Tasks extends View {
 
   header(t) {
     const screen = this.screen();
-    const board = this.p ? () => exec("open", [this.p.boardUrl(this.open ? this.detail?.project ?? this.project : this.project, this.open)]) : null;
+    const board = this.p ? () => openReusingTab(exec, this.p.boardUrl(this.open ? this.detail?.project ?? this.project : this.project, this.open)) : null;
     // Same header as Herdr's bare Files / Changes beside it: 32 px, 12.5 medium, text at 14 px.
     return h_flex().flex_none().h(32).px(10).gap(4).items_center()
       .when(screen !== "list", (e) => e.child(this.button(t, "tasks-back", CHROME("chevron-left"), "Back to the tasks", (cx) => this.back(cx))))
@@ -290,7 +291,7 @@ export default class Tasks extends View {
           .child(h_flex().p(2).gap(2).rounded(15).bg(t.raised).child(who(false)).child(who(true)))
           .when(!d, (e) => e.child(div().text_color(t.dim).child("Loading…")))
           .when(Boolean(text), (e) => e.child(div().w_full().text_color(t.muted).child(long ? text.slice(0, DESCRIPTION_MAX) + "…" : text)))
-          .when(long, (e) => e.child(div().id("tasks-more").text_size(11).text_color(t.accent).cursor_pointer().on_click(() => exec("open", [this.p.boardUrl(task.project, task.id)])).child("Read more in the board ↗")))
+          .when(long, (e) => e.child(div().id("tasks-more").text_size(11).text_color(t.accent).cursor_pointer().on_click(() => openReusingTab(exec, this.p.boardUrl(task.project, task.id))).child("Read more in the board ↗")))
           .when(Boolean(d?.comments.length), (e) => e.child(div().pt(4).text_size(11).font_medium().text_color(t.dim).child("Comments")))
           .children((d?.comments ?? []).map((c, i) => v_flex().id(`tc-${i}`).gap(3).px(10).py(8).rounded(10).bg(t.raised)
             .child(h_flex().gap(6).text_size(11).text_color(t.dim).child(div().font_medium().text_color(t.muted).child(c.author)).child(ago(c.at)))
