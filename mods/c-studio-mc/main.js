@@ -7,8 +7,8 @@ import { spaces, agents, panes, run, theme, shared, setShared, window, layoutOpt
 import { parsePrompt, keysFor } from "./prompt.js";
 import { factoryDot, factoryIconColor, factoryShown, mixTint } from "./ctas.js";
 import { withRequest, requestId, workingNote, needsNote, GOAL_WORDS, boardSig, worktreeFolder, mergeBlocked,
-  PANEL_MIN_WIDTH, PANEL_WIDTH, clickAction, kanzoBase, taskUrl, branchName, plain, recentComments,
-  relocate, buttonClick, roleLabel, detailError, boardUrl, spaceAccent, onColor, goalChildren, noticeOf, NOTICE_MS, showDone, doneNote, leadNote, chipText } from "./factory.js";
+  PANEL_MIN_WIDTH, clickAction, kanzoBase, taskUrl, plain, fullWidth,
+  relocate, buttonClick, boardUrl, spaceAccent, onColor, noticeOf, NOTICE_MS, showDone, doneNote, leadNote, chipText } from "./factory.js";
 import { openReusingTab } from "./open-tab.js";
 
 const SCOPE = "c-studio-mc.space";
@@ -24,6 +24,12 @@ const RESULTS = "c-studio-factory.results";
 const NEW_GOAL = "c-studio-mc.newGoal";
 // While the Factory view is on screen the factory keeps its board fresh, even when it is off.
 const WATCHING = "c-studio-mc.watching";
+// A card's task opens in the real Tasks view (mods/c-studio-tasks), the layout's hidden "task" block:
+// this view sets TASK_FOCUS = { project, id, at } and shows the block; null closes it (either side).
+// c-studio-tasks/focus.js reads the same key. MC_GO: Tasks asks this view to open a factory session.
+const TASK_FOCUS = "c-studio-tasks.focus";
+const TASK_BLOCK = "task";
+const MC_GO = "c-studio-mc.go";
 const OUT = 180;
 // Settings › Look › Transparency (c-studio's option; read from settings.json outside that layout).
 const LEVEL = { high: ["canvas", "studio-glass"], medium: ["canvas-medium", "glass-medium"], low: ["canvas-low", "glass-low"], off: ["chrome", "surface"] };
@@ -89,16 +95,16 @@ export default class MissionControl extends View {
     this.seen = null;
     this.fresh = new Set();
     cx.timer.every(40, (c) => { if (this.fresh.size) { this.fresh.clear(); c.notify(); } });
-    const watch = () => { if (shared(VIEW) === "factory" && !this.leaving) setShared(WATCHING, Date.now()); };
-    watch();
-    cx.timer.every(5000, watch);
+    this.watch = () => { if (shared(VIEW) === "factory" && !this.leaving) setShared(WATCHING, Date.now()); };
+    this.watch();
+    cx.timer.every(5000, this.watch);
     // c-studio-mc.factory / c-studio-mc.agents pick the view (for keys and scripts).
     cx.spawn(async (c) => {
       for (;;) {
         const cmd = await nextCommand();
-        if (cmd === "factory" || cmd === "agents") { setShared(VIEW, cmd); watch(); c.notify(); }
+        if (cmd === "factory" || cmd === "agents") this.setView(cmd, c);
         // ⌘N in this layout (keys.json layout:c-studio-mc; the global ⌘N would make a space).
-        if (cmd === "new-goal") { setShared(VIEW, "factory"); watch(); if (shared(FACTORY)?.space) this.openSheet(c); else c.notify(); }
+        if (cmd === "new-goal") { this.setView("factory", c); if (shared(FACTORY)?.space) this.openSheet(c); }
       }
     });
     // The New goal sheet and the Send back field.
@@ -127,10 +133,14 @@ export default class MissionControl extends View {
     this.notice = null;
     this.newGoalSeen = 0;
     cx.timer.every(300, (c) => this.poll(c));
-    // The card picked for the detail panel, and each task's detail while the panel is open.
+    // The card whose task is open in the Tasks panel ({ref, id, title, column, role, at}: `at` is its focus request).
     this.selected = null;
-    this.details = new Map();
+    this.taskShown = false;
     this.width = 0;
+    this.goSeen = Date.now();
+    // A fresh Mission Control opens with the panel closed (its shown/hidden click is saved).
+    if (shared(TASK_FOCUS)) setShared(TASK_FOCUS, null);
+    this.hideTask(null);
     this.kanzo = kanzoBase(null);
     readTextFile(home() + "/kanzo/config.toml").then((text) => { this.kanzo = kanzoBase(text); }).catch(() => {});
     this.firstLoaded = Boolean(shared(FACTORY_STATUS)?.loaded);
@@ -141,43 +151,47 @@ export default class MissionControl extends View {
       .then((r) => { if (String(r?.stdout ?? "").trim() === "1") { this.still = true; cx.notify(); } }).catch(() => {});
   }
 
-  // A card click: the detail panel when there is room, else the agent at work, else the task in Kanzo.
+  // A card click: its task in the Tasks panel when there is room, else the agent at work, else the task in Kanzo.
+  // The same card again closes the panel.
   pick(card, agent, cx) {
-    const act = clickAction({ width: this.width, agent });
+    const act = clickAction({ width: fullWidth(this.width, this.taskShown), agent });
     if (act === "session") return this.go(agent, cx);
     if (act === "kanzo") return this.openKanzo(card.id);
-    if (this.selected?.ref === card.ref && this.selected?.column === card.column) return this.unselect(cx);
-    this.selected = card;
-    if (!this.details.has(card.id)) this.loadDetail(card.id, cx, card.column === "goal");
+    if (this.isOpen() && this.selected.ref === card.ref && this.selected.column === card.column) return this.unselect(cx);
+    const project = (shared(FACTORY) ?? {}).spaces?.[shared(FACTORY)?.space]?.project;
+    if (!project) return this.openKanzo(card.id);
+    const at = Date.now();
+    this.selected = { ...card, at };
+    setShared(TASK_FOCUS, { project, id: card.id, at });
+    run("layout.show", { id: TASK_BLOCK });
+    this.taskShown = true;
     cx.notify();
   }
 
-  // The task as Kanzo has it, for the panel (also its Retry).
-  // A goal also reads the board, for its tasks.
-  loadDetail(id, cx, goal) {
-    this.details.set(id, { loading: true });
-    cx.spawn(async (c) => {
-      let status = 0;
-      try {
-        const r = await fetch(`${this.kanzo}/api/tasks/${id}`);
-        status = r.status;
-        if (!r.ok) throw new Error(`Kanzo ${r.status}`);
-        const d = await r.json();
-        let board = null;
-        if (goal) { try { board = (await (await fetch(`${this.kanzo}/api/board`)).json()).tasks ?? []; } catch { board = null; } }
-        if (this.details.has(id)) this.details.set(id, { task: d.task ?? {}, comments: recentComments(d.comments), board });
-      } catch {
-        if (this.details.has(id)) this.details.set(id, { error: detailError(status) });
-      }
-      c.notify();
-    });
-    cx.notify();
+  // The panel is open for this view's selection (Tasks' × or Esc clears the request).
+  isOpen() {
+    return Boolean(this.selected) && shared(TASK_FOCUS)?.at === this.selected.at;
   }
 
+  // Closes the panel: Tasks fades out on the cleared request, then the block hides.
   unselect(cx) {
     this.selected = null;
-    this.details.clear();
-    cx.notify();
+    if (shared(TASK_FOCUS)) setShared(TASK_FOCUS, null);
+    this.hideTask(cx);
+    cx?.notify();
+  }
+
+  hideTask(cx) {
+    const hide = () => { run("layout.hide", { id: TASK_BLOCK }); this.taskShown = false; };
+    if (!cx?.timer) return hide();
+    cx.timer.after(OUT, (c) => { if (!this.selected) { hide(); c.notify(); } });
+  }
+
+  setView(v, cx) {
+    setShared(VIEW, v);
+    this.watch();
+    if (v !== "factory" && this.selected) this.unselect(cx);
+    cx?.notify();
   }
 
   // The task in Kanzo's board, or the project's board when no id is given.
@@ -188,6 +202,15 @@ export default class MissionControl extends View {
 
   // The palette's New goal…, and the factory's answers to this view's requests.
   poll(c) {
+    // Tasks closed the panel (its × or Esc).
+    if (this.selected && !this.isOpen()) this.unselect(c);
+    // Tasks' Open session: the same as a click on the agent's card.
+    const go = shared(MC_GO);
+    if (go?.at > this.goSeen) {
+      this.goSeen = go.at;
+      const a = agents().find((x) => x.address === go.terminal);
+      if (a && Date.now() - go.at < 10000) this.go(a, c);
+    }
     const at = shared(NEW_GOAL) ?? 0;
     if (at > this.newGoalSeen && Date.now() - at < 10000) {
       this.newGoalSeen = at;
@@ -330,7 +353,9 @@ export default class MissionControl extends View {
     if (this.leaving) return;
     this.leaving = true;
     this.shown = false;
+    if (this.selected || this.taskShown) { this.selected = null; setShared(TASK_FOCUS, null); }
     const back = () => {
+      this.hideTask(null);
       if (shared("dock.pinned") === true) setShared("c-studio.mc-return", Date.now());
       run("layout.switch", { name: "c-studio" });
     };
@@ -386,9 +411,9 @@ export default class MissionControl extends View {
     const dot = factoryDot(fs);
     const ctas = [
       round("mc-space", false).tooltip("Back to the space ⌘.").on_click((_e, cx) => this.close(cx)).child(svg("mods/workspace-chrome/layers.svg").size(15)),
-      round("mc-agents", view === "agents").tooltip("Agents").on_click((_e, cx) => { setShared(VIEW, "agents"); cx.notify(); }).child(svg("mods/c-studio-mc/mc.svg").size(14)),
+      round("mc-agents", view === "agents").tooltip("Agents").on_click((_e, cx) => this.setView("agents", cx)).child(svg("mods/c-studio-mc/mc.svg").size(14)),
       ...(factoryShown(store, fs) ? [round("mc-factory-open", view === "factory").tooltip(fs?.error ? String(fs.error) : "Factory")
-        .on_click((_e, cx) => { setShared(VIEW, "factory"); watch(); cx.notify(); })
+        .on_click((_e, cx) => this.setView("factory", cx))
         .when(Boolean(factoryColor), (el) => el.text_color(factoryColor)).relative()
         .child(svg("mods/c-studio-mc/kanban.svg").size(15))
         .when(dot !== "none", (el) => el.child(div().absolute().top(8).right(8).size(8).rounded(4).bg(dot === "error" ? (t.ansi1 ?? t.blocked) : t.blocked)))] : []),
@@ -523,20 +548,18 @@ export default class MissionControl extends View {
       const agentOf = new Map(agents().map((a) => [a.address, a]));
       const sessions = shared(FACTORY_SESSIONS) ?? [];
       const sessionOf = (ref, role) => sessions.find((x) => x.ref === ref && x.role === role);
-      // Card clicks: the detail panel when it fits, else the agent's session, else Kanzo.
-      const wide = this.width >= PANEL_MIN_WIDTH;
+      // Card clicks: the Tasks panel when it fits, else the agent's session, else Kanzo.
+      const wide = fullWidth(this.width, this.taskShown) >= PANEL_MIN_WIDTH;
+      const open = this.isOpen();
       const agentFor = (ref) => {
         const x = sessions.find((y) => y.ref === ref && y.role !== "lead" && agentOf.has(y.terminal)) ?? sessions.find((y) => y.ref === ref && agentOf.has(y.terminal));
         return x ? agentOf.get(x.terminal) : null;
       };
-      // The selection follows its task across columns, and closes once the task leaves the board.
-      if (this.selected && fs?.loaded) {
-        const next = relocate(this.selected, fs);
-        if (!next) { this.selected = null; this.details.clear(); } else this.selected = next;
-      }
+      // The highlight follows its task across columns; once the task leaves the board the panel stays (you may be in it).
+      if (open && fs?.loaded) this.selected = relocate(this.selected, fs) ?? this.selected;
       // Done is the first column to go when the board gets narrow (as showDone says).
-      const done = showDone(this.width, wide && Boolean(this.selected));
-      const isSel = (ref, column) => wide && this.selected?.ref === ref && this.selected?.column === column;
+      const done = showDone(fullWidth(this.width, this.taskShown), this.taskShown);
+      const isSel = (ref, column) => open && this.selected.ref === ref && this.selected.column === column;
       const pickOf = (q, column, a, role) => (cx) => this.pick({ ref: q.ref, id: q.id, title: q.title, column, role: role ?? null }, a, cx);
       const working = (fs?.working ?? []).map((w) => {
         const a = w.terminal ? agentOf.get(w.terminal) : null;
@@ -601,7 +624,7 @@ export default class MissionControl extends View {
         const lead = sessions.find((x) => x.role === "lead" && x.goal === g.id);
         const a = lead ? agentOf.get(lead.terminal) : null;
         const frac = g.total ? Math.min(1, g.done / g.total) : 0;
-        // Like a card: the detail panel when it fits, else the goal in Kanzo.
+        // Like a card: the goal's task in the Tasks panel when it fits, else in Kanzo.
         const picked = isSel(g.ref, "goal");
         // While its lead runs: a spinner for the dot, an accent border and a light accent tint.
         const running = g.state === "running" && Boolean(lead);
@@ -672,97 +695,6 @@ export default class MissionControl extends View {
           .child(h_flex().gap(8).items_center().child(d).child(div().text_size(12).font_semibold().text_color(t.dim).child(label.toUpperCase())))
           .child(shimmer(v_flex().gap(8).children(cards.map((lines, i) => ghostCard(`${key}-${i}`, lines)))))));
 
-      // The detail panel: the selected task as Kanzo has it, and where to go next.
-      const detailPanel = () => {
-        const sel = this.selected;
-        const d = this.details.get(sel.id) ?? { loading: true };
-        const isGoal = sel.column === "goal";
-        const live = (fs?.[isGoal ? "goals" : sel.column] ?? []).find((x) => x.ref === sel.ref) ?? {};
-        const ses = isGoal
-          ? sessions.find((x) => x.role === "lead" && x.goal === sel.id) ?? null
-          : sessions.find((x) => x.ref === sel.ref && (!sel.role || x.role === sel.role)) ?? null;
-        const agent = isGoal ? (ses ? agentOf.get(ses.terminal) ?? null : null)
-          : sel.column === "working" ? (live.terminal ? agentOf.get(live.terminal) : null) : agentFor(sel.ref);
-        const children = isGoal && d.board ? goalChildren(d.board, project, sel.id, fs) : null;
-        const tags = d.task?.tags ?? [];
-        const role = isGoal ? (ses ? "lead" : null) : live.role ?? sel.role ?? ses?.role ?? (tags.includes("goal") ? "lead" : null);
-        const COLUMN_NAMES = { needs: "Needs you", queue: "Queue", working: "Working", merge: "Review", done: "Done", goal: "Goal" };
-        const branch = ses?.branch ?? (sel.column === "working" || sel.column === "merge" ? branchName(project, sel.id, tags) : null);
-        const stats = live.stats;
-        const label = (text) => div().text_size(11).font_semibold().text_color(t.dim).child(text.toUpperCase());
-        const fact = (k, v, color) => h_flex().gap(10).items_start()
-          .child(div().w(64).flex_none().text_size(12).text_color(t.muted).child(k))
-          .child(div().flex_1().min_w(0).text_size(12).text_color(color ?? fg).child(v));
-        const action = (id, text, primary, onClick) => div().id(id).h(28).px(12).flex().items_center().justify_center().rounded(7).flex_1()
-          .text_size(12.5).font_medium().cursor_pointer()
-          .bg(primary ? t.accent : fg + "14").text_color(primary ? t.accent_foreground : fg)
-          .hover((h) => (primary ? h.opacity(0.85) : h.bg(fg + "1f")))
-          .on_mouse_down("left", stop).on_click((_e, cx) => onClick(cx))
-          .child(text);
-        const when = (iso) => { const ms = Date.parse(iso ?? ""); return Number.isNaN(ms) ? "" : ago(ms); };
-        const description = plain(d.task?.description);
-        return v_flex().id("mc-detail").w(PANEL_WIDTH).flex_none().h_full().pt(18).pb(18).pr(20)
-          .child(v_flex().id("mc-detail-card").flex_1().min_h(0).rounded(12).bg("#00000018").border(1).border_color(fg + "14")
-            .on_mouse_down("left", stop)
-            .child(h_flex().px(14).pt(12).pb(10).gap(8).items_start()
-              .child(v_flex().flex_1().min_w(0).gap(3)
-                .child(div().text_size(14).font_semibold().text_color(fg).child(d.task?.title ?? sel.title ?? sel.ref))
-                .child(div().text_size(12).text_color(t.muted).child(sel.ref)))
-              .child(div().id("mc-detail-close").size(24).flex_none().rounded(12).flex().items_center().justify_center().cursor_pointer()
-                .text_color(t.muted).hover((h) => h.bg(fg + "14").text_color(fg))
-                .on_mouse_down("left", stop).on_click((_e, cx) => this.unselect(cx)).tooltip("Close  esc")
-                .child(svg("mods/workspace-chrome/x.svg").size(13))))
-            .child(v_flex().id("mc-detail-body").flex_1().min_h(0).overflow_y_scroll().px(14).pb(12).gap(14)
-              .child(v_flex().gap(6).pt(2)
-                .child(fact("Column", COLUMN_NAMES[sel.column] ?? sel.column))
-                .when(Boolean(d.task?.status) && !isGoal, (el) => el.child(fact("Status", d.task.status, t.muted)))
-                .when(isGoal && Boolean(live.state), (el) => el.child(fact("State", GOAL_WORDS[live.state] ?? live.state, t.muted)))
-                .when(isGoal && live.total != null, (el) => el.child(h_flex().gap(10).items_center()
-                  .child(div().w(64).flex_none().text_size(12).text_color(t.muted).child("Progress"))
-                  .child(div().w(90).h(4).flex_none().rounded(2).bg(fg + "1a").overflow_hidden()
-                    .child(div().h_full().w(Math.round(90 * (live.total ? Math.min(1, live.done / live.total) : 0))).rounded(2)
-                      .bg(live.state === "finished" ? t.done : t.accent)))
-                  .child(div().text_size(12).text_color(t.muted).child(`${live.done}/${live.total} done`))))
-                .when(Boolean(role), (el) => el.child(fact("Role", roleLabel(role), t.muted)))
-                .when(Boolean(branch), (el) => el.child(fact("Branch", branch, t.muted)))
-                .when(Boolean(stats), (el) => el.child(h_flex().gap(10).items_start()
-                  .child(div().w(64).flex_none().text_size(12).text_color(t.muted).child("Changes"))
-                  .child(h_flex().gap(6).text_size(12).font_medium()
-                    .child(div().text_color(t.done).child(`+${stats.added}`))
-                    .child(div().text_color(t.blocked).child(`−${stats.removed}`))
-                    .child(div().font_normal().text_color(t.muted).child(`${stats.files} file${stats.files === 1 ? "" : "s"}`))))))
-              .when(Boolean(d.loading), (el) => el.child(shimmer(v_flex().gap(8).pt(4)
-                .child(bar(70, 7, fg + "14")).child(bar(280)).child(bar(240)).child(bar(180))
-                .child(div().h(6)).child(bar(80, 7, fg + "14")).child(bar(260)).child(bar(200)))))
-              .when(Boolean(d.error), (el) => el.child(h_flex().gap(10).items_center()
-                .child(div().flex_1().min_w(0).text_size(12).text_color(t.blocked).child(d.error))
-                .child(div().id("mc-detail-retry").h(24).px(10).flex().items_center().rounded(7).flex_none().cursor_pointer()
-                  .text_size(12).font_medium().bg(fg + "14").text_color(fg).hover((h) => h.bg(fg + "1f"))
-                  .on_mouse_down("left", stop).on_click((_e, cx) => this.loadDetail(sel.id, cx, isGoal))
-                  .child("Retry"))))
-              .when(Boolean(d.task), (el) => el
-                .child(v_flex().gap(6).child(label("Description"))
-                  .child(div().text_size(12.5).text_color(description ? fg : t.dim).child(description ? (description.length > 700 ? description.slice(0, 699) + "…" : description) : "No description")))
-                .when(isGoal, (el) => el.child(v_flex().gap(6).child(label("Tasks"))
-                  .when(!children, (c) => c.child(div().text_size(12).text_color(t.dim).child("Couldn't read the board")))
-                  .when(Boolean(children) && !children.length, (c) => c.child(div().text_size(12).text_color(t.dim).child("No tasks yet: the lead plans them")))
-                  .children((children ?? []).map((c) => h_flex().id(`mc-detail-t-${c.id}`).gap(8).items_center().px(10).py(6).rounded(8).bg(fg + "0a")
-                    .child(c.done ? svg("mods/workspace-chrome/check.svg").size(12).flex_none().text_color(t.done) : div().size(8).mx(2).rounded(4).flex_none().border(1.5).border_color(t.muted))
-                    .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(c.done ? t.muted : fg).child(c.title))
-                    .child(div().flex_none().text_size(11.5).text_color(t.dim).child(`#${c.id}`))
-                    .child(div().flex_none().text_size(11.5).text_color(t.muted).child(c.where))))))
-                .child(v_flex().gap(8).child(label("Comments"))
-                  .when(!d.comments.length, (c) => c.child(div().text_size(12).text_color(t.dim).child("No comments")))
-                  .children(d.comments.map((c, i) => v_flex().id(`mc-detail-c-${i}`).gap(3).px(10).py(8).rounded(8).bg(fg + "0a")
-                    .child(h_flex().gap(6).text_size(11.5)
-                      .child(div().font_medium().text_color(t.muted).child(c.author || "Someone"))
-                      .child(div().text_color(t.dim).child(when(c.at))))
-                    .child(div().text_size(12).text_color(fg).child(c.body)))))))
-            .child(h_flex().px(14).py(12).gap(8).border_t(1).border_color(fg + "12")
-              .when(Boolean(agent), (el) => el.child(action("mc-detail-session", "Open session", true, (cx) => this.go(agent, cx))))
-              .child(action("mc-detail-kanzo", "Open in Kanzo", !agent, () => this.openKanzo(sel.id)))));
-      };
-
       return v_flex().flex_1().min_h(0).relative()
         .child(h_flex().id("mc-factory").h(48).flex_none().px(20).gap(10).items_center().border_b(1).border_color(fg + "14")
           .child(div().text_size(13).font_semibold().text_color(fg).child(project ?? "No project"))
@@ -800,8 +732,7 @@ export default class MissionControl extends View {
           .child(column("merge", "Review", dot(t.accent), (fs?.merge ?? []).map(mergeCard), "Nothing to review"))
           .when(done, (el) => el.child(column("done", "Done", mark("done", 8, !(fs?.done ?? []).length),
             (fs?.done ?? []).map((q) => taskCard(`mc-d-${q.ref}`, q, doneNote(q.at, ago), t.dim,
-              pickOf(q, "done", null), null, isSel(q.ref, "done"))), "Nothing closed today")))))
-        .when(!loading && wide && Boolean(this.selected), (el) => el.child(detailPanel())))
+              pickOf(q, "done", null), null, isSel(q.ref, "done"))), "Nothing closed today"))))))
         .when(this.sheet, (el) => el.child(sheet()));
     };
 
@@ -830,10 +761,10 @@ export default class MissionControl extends View {
         }
         if (this.sendBack && k === "escape") { this.toggleSendBack({ ref: this.sendBack }, cx); return cx.stop_propagation(); }
         if (this.typing) return;
-        if (k === "escape" && this.selected && view === "factory" && this.width >= PANEL_MIN_WIDTH) { this.unselect(cx); return cx.stop_propagation(); }
+        if (k === "escape" && this.selected && view === "factory") { this.unselect(cx); return cx.stop_propagation(); }
         if (k === "escape" || (k === "." && e.modifiers.platform)) return this.close(cx);
         if (view === "factory" && k === "n" && e.modifiers.platform && store.space) { this.openSheet(cx); return cx.stop_propagation(); }
-        if (k === "f" && !e.modifiers.platform && !e.modifiers.control) { setShared(VIEW, view === "factory" ? "agents" : "factory"); watch(); cx.stop_propagation(); return cx.notify(); }
+        if (k === "f" && !e.modifiers.platform && !e.modifiers.control) { this.setView(view === "factory" ? "agents" : "factory", cx); return cx.stop_propagation(); }
         if (view === "factory") return;
         if (k === "enter") return this.go(sel, cx);
         if (k === "tab") {
@@ -866,7 +797,7 @@ export default class MissionControl extends View {
         .child(h_flex().h(36).flex_none().px(20).items_center().gap(16).text_size(11.5).text_color(t.muted).border_t(1).border_color(fg + "14")
           .opacity(this.shown ? 1 : 0).transition("opacity", fade)
           .when(view === "agents", (el) => el.child("↩ go").child("1–9 answer").child("arrows choose").child("tab space").child("i idle").child("f factory"))
-          .when(view === "factory", (el) => el.child(this.width >= PANEL_MIN_WIDTH ? "click a card for details" : "click a card to open").child("⌘N new goal").child("f agents"))
+          .when(view === "factory", (el) => el.child(fullWidth(this.width, this.taskShown) >= PANEL_MIN_WIDTH ? "click a card for its task" : "click a card to open").child("⌘N new goal").child("f agents"))
           .child("esc close")));
   }
 }

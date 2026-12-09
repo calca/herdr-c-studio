@@ -127,3 +127,19 @@ test("watch waits with the injected sleep after an error", async () => {
   });
   assert.deepEqual(waits, [10000]);
 });
+
+test("children lists a goal's tasks in its project, oldest first", async () => {
+  serve({ "/api/board": { ...BOARD, tasks: [
+    { id: 9, project: "duea", title: "B", status: "review", tags: ["g5", "merge"], escalated: true },
+    { id: 7, project: "duea", title: "A", status: "todo", tags: "g5", waiting_on: [9] },
+    { id: 8, project: "duea", title: "Other goal", status: "todo", tags: ["g55"] },
+    { id: 6, project: "carriera", title: "Other project", status: "todo", tags: ["g5"] },
+  ] } });
+  const c = await p().children("duea", 5);
+  assert.deepEqual(c.map((x) => [x.id, x.escalated, x.waiting, x.tags]), [[7, false, [9], ["g5"]], [9, true, [], ["g5", "merge"]]]);
+});
+
+test("task marks a goal by its tag", async () => {
+  serve({ "/api/tasks/5": { task: { id: 5, project: "duea", title: "G", status: "doing", tags: ["goal"] }, comments: [] } });
+  assert.equal((await p().task(5)).goal, true);
+});

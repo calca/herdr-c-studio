@@ -4,6 +4,8 @@ All notable changes to C-Studio. Versions follow [Semantic Versioning](https://s
 
 ## [Unreleased]
 
+- Factory: clicking a card or a goal opens its task in the real Tasks view beside the board (status, Human / Agents, comments, reply, Chat / New session), in place of Mission Control's own detail panel. While the factory works on the task, an **Open session** button takes you to its agent. Click the card again, press Esc or × to close it. Chat is hidden there; New session stays.
+- Tasks: a goal lists its tasks (n/m done), each with the Factory board's mark, #id and state; click one to open it, ‹ returns to the goal.
 - Mission Control's button and ⌘. (now `c-studio-tabs.mc`) always open the Agents view; the Factory button opens Factory. A space's avatar shows a small dot again (working breathes), the spinner stays in the tab rows. An empty Factory column shows a still dot instead of a spinner or pulse.
 - Tab bar overflow: when tabs don't fit, ‹ and › arrows appear in the tray on the side with hidden tabs and slide the visible window one tab at a time without changing the active tab (they turn red and pulse if a hidden tab needs you). ⌄ now shows no number and only appears when something is hidden.
 - One vocabulary for states everywhere: Needs you → Working → Ready (a session that finished its turn; was "Done") → Idle in the dock, tab bar, switcher, status bar and Mission Control; the Factory board is Needs you → Queue → Working → Review (was "To merge") → Done (new: tasks closed in the last 24 h, up to 8; hides first in a narrow window). Same theme color and mark per state: pulsing dot, spinner, solid dot. The status bar counts "ready" apart from "idle".

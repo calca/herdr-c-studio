@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { withRequest, workingNote, needsNote, boardSig, worktreeFolder, clickAction, kanzoBase, taskUrl, branchName, recentComments, relocate, buttonClick, roleLabel, detailError, boardUrl, spaceAccent, onColor, goalChildren, mergeBlocked, BOARD_COLUMNS, showDone, doneNote, leadNote, chipText, MERGE_RETRY_MS, noticeOf } from "../factory.js";
+import { withRequest, workingNote, needsNote, boardSig, worktreeFolder, clickAction, fullWidth, kanzoBase, taskUrl, relocate, buttonClick, boardUrl, spaceAccent, onColor, mergeBlocked, BOARD_COLUMNS, showDone, doneNote, leadNote, chipText, MERGE_RETRY_MS, noticeOf } from "../factory.js";
 
 test("withRequest keeps the requests already there", () => {
   const theirs = { id: "a", kind: "merge", ref: "p#1" };
@@ -34,6 +34,12 @@ test("worktreeFolder matches the factory's worktree path", () => {
   assert.equal(worktreeFolder({ directory: "/w/", home: "/h", repo: "/r/app", project: "p", id: 3 }), "/w/app/factory-p-3");
 });
 
+test("fullWidth adds back the shown Tasks panel", () => {
+  assert.equal(fullWidth(900, true), 1280);
+  assert.equal(fullWidth(900, false), 900);
+  assert.equal(fullWidth(undefined, false), 0);
+});
+
 test("clickAction opens the panel when wide, else the session, else Kanzo", () => {
   assert.equal(clickAction({ width: 1600, agent: null }), "panel");
   assert.equal(clickAction({ width: 1100, agent: { address: "t1" } }), "session");
@@ -45,19 +51,6 @@ test("kanzoBase reads the port and taskUrl uses the board's route", () => {
   assert.equal(kanzoBase('# x\nport = 5151\nlisten = "127.0.0.1"'), "http://localhost:5151");
   assert.equal(kanzoBase(null), "http://localhost:4242");
   assert.equal(taskUrl("http://localhost:4242/", "factory-demo", 29), "http://localhost:4242/#factory-demo/29");
-});
-
-test("branchName matches worker and lead branches", () => {
-  assert.equal(branchName("demo", 7, []), "factory/demo-7");
-  assert.equal(branchName("demo", 33, ["goal"]), "factory/demo-goal-33");
-});
-
-test("recentComments are newest first, few and short", () => {
-  const list = [1, 2, 3, 4].map((i) => ({ author: `a${i}`, body: `c${i}`, created_at: `t${i}` }));
-  assert.deepEqual(recentComments(list).map((c) => c.body), ["c4", "c3", "c2"]);
-  const long = recentComments([{ body: "x".repeat(400) }], 3, 10)[0].body;
-  assert.equal(long.length, 10);
-  assert.ok(long.endsWith("…"));
 });
 
 test("the board reads Needs you, Queue, Working, Review, Done", () => {
@@ -104,14 +97,6 @@ test("buttonClick always stops the click, and acts only when enabled", () => {
   assert.deepEqual([stops, acts], [2, 1]);
 });
 
-test("roleLabel and detailError", () => {
-  assert.equal(roleLabel("reviewer"), "Review");
-  assert.equal(roleLabel("worker"), "Worker");
-  assert.equal(roleLabel(null), null);
-  assert.equal(detailError(404), "Task not found");
-  assert.equal(detailError(0), "Kanzo didn't answer");
-});
-
 test("boardUrl is the project's route", () => {
   assert.equal(boardUrl("http://localhost:4242", "factory-demo"), "http://localhost:4242/#factory-demo");
 });
@@ -131,16 +116,6 @@ test("spaceAccent uses the space's color, else the accent; onColor keeps text re
   assert.equal(spaceAccent({ s1: "ansi4" }, undefined, {}, "#e3814f"), "#e3814f");
   assert.equal(onColor("#5b8def"), "#ffffff");
   assert.equal(onColor("#f5d76e"), "#1d1d1f");
-});
-
-test("goalChildren lists the goal's tasks with their column or status", () => {
-  const tasks = [
-    { project: "p", id: 2, title: "A", status: "review", tags: ["merge", "g9"] },
-    { project: "p", id: 3, title: "B", status: "done", tags: ["g9"] },
-    { project: "p", id: 4, title: "C", status: "todo", tags: ["g10"] },
-    { project: "q", id: 5, title: "D", status: "todo", tags: ["g9"] },
-  ];
-  assert.deepEqual(goalChildren(tasks, "p", 9, { merge: [{ ref: "p#2" }] }).map((c) => [c.id, c.where]), [[2, "Review"], [3, "Done"]]);
 });
 
 test("mergeBlocked: a failed merge can be tried again after a while; send-back failures never block it", () => {

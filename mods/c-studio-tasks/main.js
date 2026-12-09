@@ -3,16 +3,32 @@
 // their settings and the chosen one is shared("tasks.provider").
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar } from "gpui-base";
-import { theme, exec, readTextFile, home, appHome, shared, setShared, focused, spaces, layoutOptions } from "herdr";
+import { theme, exec, readTextFile, home, appHome, shared, setShared, focused, spaces, layoutOptions, settings, agents, run, props } from "herdr";
 import { PROVIDERS, pickProvider } from "./providers/index.js";
 import { sendToChat, newSession, chatTarget } from "./agent.js";
 import { openReusingTab } from "./open-tab.js";
+import { FOCUS, focusNews, factorySession } from "./focus.js";
+import { childState, goalProgress, reviewAccent } from "./goal.js";
 
 const ICON = (n) => `mods/c-studio-tasks/${n}.svg`;
 const CHROME = (n) => `mods/workspace-chrome/${n}.svg`;
 const FILTERS = [["all", "All", ICON("list")], ["human", "Human", ICON("user")], ["agents", "Agents", ICON("bot")]];
 const RETRY_MS = 10000;
 const DESCRIPTION_MAX = 700;
+// The factory's live sessions (c-studio-factory), and Mission Control's request to open one.
+const FACTORY_SESSIONS = "c-studio-factory.sessions";
+const MC_GO = "c-studio-mc.go";
+// Hosted in Mission Control (layouts/c-studio-mc.json, props.host "mc"): this copy paints the
+// window's frost around its panel, as c-studio-mc draws its own (MC_TOP: its header and margin).
+const MC_TOP = 68;
+
+// As c-studio-mc/main.js level(): Settings › Look › Transparency, read from settings.json there.
+const LEVEL = { high: ["canvas", "studio-glass"], medium: ["canvas-medium", "glass-medium"], low: ["canvas-low", "glass-low"], off: ["chrome", "surface"] };
+function level(t) {
+  const v = layoutOptions().transparency ?? settings()?.layouts?.["c-studio"]?.transparency ?? "medium";
+  const [canvas, glass] = LEVEL[v] ?? LEVEL.medium;
+  return { canvas: t[canvas] ?? t.canvas, glass: t[glass] ?? t.canvas.slice(0, 7) + "5a" };
+}
 
 function ago(at) {
   const s = Math.max(0, (Date.now() - Date.parse(at)) / 1000);
@@ -26,6 +42,10 @@ function ago(at) {
 export default class Tasks extends View {
   init(_props, cx) {
     this.handle = cx.focus_handle();
+    this.host = props()?.host === "mc" ? "mc" : null;
+    // The last focus request acted on, and (in Mission Control) whether the panel has faded in.
+    this.focusSeen = 0;
+    this.lit = false;
     // The project is remembered per tab: switching tab shows that tab's choice (All projects if none).
     try { this.byTab = JSON.parse(localStorage.getItem("projects") ?? "{}") ?? {}; } catch { this.byTab = {}; }
     this.tab = focused()?.tab ?? null;
@@ -53,6 +73,37 @@ export default class Tasks extends View {
       if (this.dirty && this.state === "ok") { this.dirty = false; this.load(cx); }
       else if (this.state === "down" && Date.now() >= this.retryAt) this.load(cx);
     });
+    cx.timer.every(80, (cx) => this.followFocus(cx));
+  }
+
+  // Mission Control asked for a task (shared FOCUS, see focus.js): that project, that task.
+  followFocus(cx) {
+    const f = shared(FOCUS);
+    if (!f) this.lit = false;
+    const news = focusNews(f, this.focusSeen, Date.now());
+    if (!news) return;
+    this.focusSeen = news.at;
+    this.settings = false; this.menu = null;
+    if (news.project !== this.project) {
+      this.project = news.project;
+      // Mission Control's choice is for the moment, not the tab's.
+      if (this.host !== "mc") this.rememberProject(news.project);
+      if (this.p && this.state !== "none") this.load(cx);
+    }
+    this.openTask({ id: news.id }, cx);
+    if (this.host === "mc" && !this.lit) cx.timer.after(30, (c) => { if (shared(FOCUS)) { this.lit = true; c.notify(); } });
+  }
+
+  // Mission Control hides the block (with its fade) once the request is cleared.
+  closePanel(cx) { setShared(FOCUS, null); this.typing = false; cx.notify(); }
+
+  // The task's factory session: Mission Control goes there itself (its fade, its way back).
+  openSession(ses) {
+    if (this.host === "mc") return setShared(MC_GO, { terminal: ses.terminal, at: Date.now() });
+    const a = agents().find((x) => x.address === ses.terminal);
+    if (!a) return;
+    run("space.select", { id: a.space });
+    run("tab.select", { id: a.tab });
   }
 
   async close() { this.closed = true; this.stopWatch?.(); }
@@ -102,11 +153,14 @@ export default class Tasks extends View {
   async loadTask(id, seq = this.seq) {
     try {
       const d = await this.p.task(id);
+      // A goal lists its tasks (the factory tags them g<id>).
+      if (d.goal && this.p.children) d.children = await this.p.children(d.project, d.id);
       if (seq === this.seq && this.open === id) this.detail = d;
     } catch (e) { if (this.open === id) this.note = String(e.message ?? e); }
   }
 
   followTab(cx) {
+    if (this.host === "mc") return;
     const tab = focused()?.tab ?? null;
     if (!tab || tab === this.tab) return;
     this.tab = tab;
@@ -134,11 +188,15 @@ export default class Tasks extends View {
     cx.notify();
   }
 
-  openTask(task, cx) {
-    this.note = null; this.menu = null;
+  // `stack`: the goals opened before this task (‹ walks back through them); a fresh open starts empty.
+  openTask(task, cx, stack = []) {
+    this.note = null; this.menu = null; this.stack = stack;
+    // A goal's row already knows its title: show it while the task loads.
+    this.stub = task.title ? task : null;
     this.open = task.id; this.detail = null; this.draft = ""; this.input.set_value("");
     const seq = this.seq;
-    cx.spawn(async (cx) => { await this.loadTask(task.id, seq); cx.notify(); });
+    // Before the board answers, load() reads the open task itself.
+    if (this.p) cx.spawn(async (cx) => { await this.loadTask(task.id, seq); cx.notify(); });
     cx.notify();
   }
 
@@ -214,19 +272,29 @@ export default class Tasks extends View {
 
   screen() { return this.settings ? "settings" : this.open ? "task" : "list"; }
 
-  back(cx) { this.settings = false; this.open = null; this.detail = null; this.note = null; this.menu = null; cx.notify(); }
+  // In Mission Control a task is the whole panel: back from it closes the panel, back from Settings returns to it.
+  // From a goal's task, back to the goal (both hosts).
+  back(cx) {
+    if (!this.settings && this.stack?.length) return this.openTask({ id: this.stack.at(-1) }, cx, this.stack.slice(0, -1));
+    if (this.host === "mc" && !this.settings) return this.closePanel(cx);
+    this.settings = false; this.note = null; this.menu = null;
+    if (this.host !== "mc") { this.open = null; this.detail = null; }
+    cx.notify();
+  }
 
   header(t) {
-    const screen = this.screen();
+    const screen = this.screen(), mc = this.host === "mc", up = screen === "task" && Boolean(this.stack?.length);
     const board = this.p ? () => openReusingTab(exec, this.p.boardUrl(this.open ? this.detail?.project ?? this.project : this.project, this.open)) : null;
     // Same header as Herdr's bare Files / Changes beside it: 32 px, 12.5 medium, text at 14 px.
     return h_flex().flex_none().h(32).px(10).gap(4).items_center()
-      .when(screen !== "list", (e) => e.child(this.button(t, "tasks-back", CHROME("chevron-left"), "Back to the tasks", (cx) => this.back(cx))))
+      .when(screen === "settings" || (screen !== "list" && (!mc || up)), (e) => e.child(this.button(t, "tasks-back", CHROME("chevron-left"),
+        up ? "Back to the goal" : screen === "settings" && this.open ? "Back to the task" : "Back to the tasks", (cx) => this.back(cx))))
       .child(div().pl(screen === "list" ? 4 : 0).font_medium().text_size(12.5).child(screen === "settings" ? "Settings" : "Tasks"))
       .child(div().flex_1())
       .when(Boolean(board) && screen !== "settings", (e) => e.child(this.button(t, "tasks-board", ICON("external"), "Open the full board", () => board())))
       .child(this.button(t, "tasks-settings", CHROME("settings"), "Settings",
-        (cx) => { if (this.settings) this.back(cx); else { this.settings = true; this.menu = null; cx.notify(); } }, { active: this.settings }));
+        (cx) => { if (this.settings) this.back(cx); else { this.settings = true; this.menu = null; cx.notify(); } }, { active: this.settings }))
+      .when(mc, (e) => e.child(this.button(t, "tasks-close", CHROME("x"), "Close  esc", (cx) => this.closePanel(cx))));
   }
 
   filters(t) {
@@ -273,11 +341,12 @@ export default class Tasks extends View {
   }
 
   taskView(t) {
-    const d = this.detail, task = d ?? this.tasks.find((x) => x.id === this.open), target = chatTarget();
+    const d = this.detail, task = d ?? this.tasks.find((x) => x.id === this.open) ?? this.stub, target = chatTarget(), mc = this.host === "mc";
     if (!task) return div().p(14).text_color(t.dim).child("Loading…");
     const text = d?.description ?? "", long = text.length > DESCRIPTION_MAX;
     const canSend = Boolean((this.draft ?? "").trim()) && !this.sending;
     const project = this.projects.find((x) => x.id === task.project)?.name ?? task.project;
+    const ses = factorySession(shared(FACTORY_SESSIONS), new Set(agents().map((a) => a.address)), task.project, task.id);
     const who = (human) => this.button(t, `tasks-who-${human ? "h" : "a"}`, ICON(human ? "user" : "bot"),
       human ? "Agents skip it: you do it" : "Agents may take it", (cx) => this.setHuman(task, human, cx), { label: human ? "Human" : "Agents", active: task.human === human, grow: true });
     return v_flex().flex_1().min_h(0)
@@ -292,20 +361,49 @@ export default class Tasks extends View {
           .when(!d, (e) => e.child(div().text_color(t.dim).child("Loading…")))
           .when(Boolean(text), (e) => e.child(div().w_full().text_color(t.muted).child(long ? text.slice(0, DESCRIPTION_MAX) + "…" : text)))
           .when(long, (e) => e.child(div().id("tasks-more").text_size(11).text_color(t.accent).cursor_pointer().on_click(() => openReusingTab(exec, this.p.boardUrl(task.project, task.id))).child("Read more in the board ↗")))
+          .when(Boolean(d?.children?.length), (e) => e.child(this.goalTasks(t, d)))
           .when(Boolean(d?.comments.length), (e) => e.child(div().pt(4).text_size(11).font_medium().text_color(t.dim).child("Comments")))
           .children((d?.comments ?? []).map((c, i) => v_flex().id(`tc-${i}`).gap(3).px(10).py(8).rounded(10).bg(t.raised)
             .child(h_flex().gap(6).text_size(11).text_color(t.dim).child(div().font_medium().text_color(t.muted).child(c.author)).child(ago(c.at)))
             .child(div().w_full().child(c.body)))))
         .child(Scrollbar.vertical("tasks-detail").absolute().inset_0()))
       .child(v_flex().flex_none().px(10).pt(8).pb(10).gap(8).border_t(1).border_color(t.border)
+        // The factory is at work on it: its session is one click away.
+        .when(Boolean(ses), (e) => e.child(h_flex().gap(6).items_center()
+          .child(div().pl(4).flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(`Factory · ${ses.role ?? "worker"} at work`))
+          .child(this.button(t, "tasks-factory-session", CHROME("terminal"), "Go to the agent's session", () => this.openSession(ses), { label: "Open session", active: true }))))
         .child(h_flex().gap(6).items_end()
           .child(div().id("tasks-reply").flex_1().min_w(0).min_h(30).px(9).py(6).flex().items_center().rounded(8).bg(t.raised).border_1().border_color(this.typing ? t.accent : t.border).cursor_text()
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Textarea.new(this.input).w_full().text_size(12).text_color(t.foreground)))
           .child(this.button(t, "tasks-send", ICON("send"), "Comment", (cx) => this.send(cx), { disabled: !canSend })))
+        // In Mission Control there is no agent beside to chat with: New session only.
         .child(h_flex().gap(6)
-          .child(this.button(t, "tasks-chat", ICON("play"), target ? `Paste into ${target} as a draft; you press Enter` : "No agent beside", (cx) => this.act("chat", task, cx), { label: "Chat", disabled: !target, grow: true }))
+          .when(!mc, (e) => e.child(this.button(t, "tasks-chat", ICON("play"), target ? `Paste into ${target} as a draft; you press Enter` : "No agent beside", (cx) => this.act("chat", task, cx), { label: "Chat", disabled: !target, grow: true })))
           .child(this.button(t, "tasks-session", CHROME("plus"), "Start a new session on this task", (cx) => this.act("session", task, cx), { label: "New session", grow: true })))
         .when(Boolean(this.note), (e) => e.child(div().text_size(11).text_color(t.ansi1).child(this.note))));
+  }
+
+  // A goal's tasks: Mission Control's marks (pulsing Needs you, spinner, accent Review, done dot, Queue ring),
+  // the title, #id and a short word; a click opens the task here, ‹ comes back.
+  goalTasks(t, d) {
+    const review = reviewAccent(shared("c-studio-factory"), spaces(), shared("space.colors"), d.project, t);
+    const mark = (m) => m === "working" ? svg(CHROME("spinner")).size(11).flex_none().text_color(t.working ?? t.accent).spin(1200)
+      : m === "queue" ? div().size(7).rounded(4).flex_none().border(1.5).border_color(t.muted)
+      : div().size(7).rounded(4).flex_none().bg(m === "blocked" ? t.blocked : m === "review" ? review : t.done)
+        .when(m === "blocked", (x) => x.loop("opacity", { from: 0.35, to: 1, period: 1400 }));
+    return v_flex().gap(1)
+      .child(h_flex().pt(4).pb(3).gap(6).items_center().text_size(11)
+        .child(div().font_medium().text_color(t.dim).child("Tasks"))
+        .child(div().text_color(t.dim).child(goalProgress(d.children))))
+      .children(d.children.map((c) => {
+        const s = childState(c);
+        return h_flex().id(`tasks-child-${c.id}`).mx(-6).px(6).h(28).gap(8).items_center().rounded(8).cursor_pointer()
+          .hover((x) => x.bg(t.hover)).on_click((_e, cx) => this.openTask(c, cx, [...(this.stack ?? []), d.id]))
+          .child(h_flex().w(11).flex_none().justify_center().child(mark(s.mark)))
+          .child(div().flex_1().min_w(0).truncate().text_color(s.mark === "done" ? t.muted : t.foreground).child(c.title))
+          .child(div().flex_none().text_size(11).text_color(t.dim).child(`#${c.id}`))
+          .child(div().flex_none().max_w(90).truncate().text_size(11).text_color(s.mark === "blocked" ? t.blocked : t.dim).child(s.word));
+      }));
   }
 
   settingsView(t) {
@@ -338,7 +436,7 @@ export default class Tasks extends View {
 
   render() {
     const t = theme();
-    return v_flex().id("c-studio-tasks").size_full().min_h(0).rounded(16).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(12.5).track_focus(this.handle)
+    const view = v_flex().id("c-studio-tasks").size_full().min_h(0).rounded(16).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(12.5).track_focus(this.handle)
       .on_key_down((e, cx) => {
         if (e.key !== "escape") return;
         if (this.typing) { this.typing = false; this.handle.focus(); }
@@ -348,5 +446,14 @@ export default class Tasks extends View {
       })
       .child(this.header(t))
       .child(this.body(t));
+    if (this.host !== "mc") return view;
+    // Mission Control's look: the frosted window, then a glass panel in line with its own (12 px margins),
+    // fading in 260 ms and out 180 ms like it. The strip above the panel drags the window (window_drag).
+    const lv = level(t), on = this.lit && Boolean(shared(FOCUS));
+    return v_flex().id("c-studio-tasks-mc").size_full().bg(lv.canvas).pt(MC_TOP).pr(12).pb(12)
+      .child(v_flex().id("c-studio-tasks-panel").flex_1().min_h(0).rounded(16).bg(lv.glass)
+        .opacity(on ? 1 : 0).transition("opacity", { duration: on ? 260 : 180, easing: "ease-out" })
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .child(view));
   }
 }

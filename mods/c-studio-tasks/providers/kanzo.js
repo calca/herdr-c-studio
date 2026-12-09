@@ -30,6 +30,8 @@ export function create(settings = {}, { exec, readTextFile, home, sleep } = {}) 
     method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(fields),
   });
   const json = async (path) => (await get(path)).json();
+  // Tags come as a list, or a comma string from older boards (as in c-studio-factory/kanzo.js).
+  const toTags = (t) => Array.isArray(t) ? t : String(t ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   const toTask = (t) => ({
     id: t.id, ref: `${t.project}#${t.id}`, project: t.project, title: t.title, status: t.status,
     priority: t.priority ?? 2, human: !!t.human, comments: t.comments ?? 0,
@@ -48,10 +50,18 @@ export function create(settings = {}, { exec, readTextFile, home, sleep } = {}) 
         .filter((t) => (!project || t.project === project) && (!status || t.status === status))
         .map(toTask);
     },
+    // A goal's tasks (the factory tags each one g<goal id>), oldest first.
+    async children(project, id) {
+      return (await json("/api/board")).tasks
+        .filter((t) => t.project === project && toTags(t.tags).includes(`g${id}`))
+        .sort((a, b) => a.id - b.id)
+        .map((t) => ({ ...toTask(t), tags: toTags(t.tags), escalated: !!t.escalated, waiting: t.waiting_on ?? [] }));
+    },
     async task(id) {
       const d = await json(`/api/tasks/${id}`);
       return {
         ...toTask({ ...d.task, comments: d.comments.length }), description: d.task.description ?? "",
+        tags: toTags(d.task.tags), goal: toTags(d.task.tags).includes("goal"),
         comments: d.comments.map((c) => ({ author: c.author, body: c.body, at: c.created_at })),
       };
     },

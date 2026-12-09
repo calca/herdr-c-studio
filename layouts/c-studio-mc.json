@@ -21,12 +21,34 @@
   "toast": "c-studio-toast",
   "children": [
     {
-      "id": "mc",
-      "type": "block",
-      "content": {
-        "mod": "c-studio-mc"
-      },
-      "window_drag": true
+      "id": "mc-body",
+      "type": "row",
+      "resizable": false,
+      "children": [
+        {
+          "id": "mc",
+          "type": "block",
+          "content": {
+            "mod": "c-studio-mc"
+          },
+          "window_drag": true
+        },
+        {
+          "id": "task",
+          "type": "block",
+          "size": {
+            "px": 380
+          },
+          "hidden": true,
+          "content": {
+            "mod": "c-studio-tasks",
+            "props": {
+              "host": "mc"
+            }
+          },
+          "window_drag": true
+        }
+      ]
     },
     {
       "id": "factory",

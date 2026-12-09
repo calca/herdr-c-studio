@@ -51,10 +51,13 @@ export function worktreeFolder({ directory, home, repo, project, id }) {
   return `${root.replace(/\/+$/, "")}/${name}/factory-${project}-${id}`;
 }
 
-// The detail panel needs room beside four columns; below this width a click acts at once.
+// The Tasks panel (the "task" block of layouts/c-studio-mc.json, c-studio-tasks) needs room beside four
+// columns; below this window width a click acts at once.
 export const PANEL_MIN_WIDTH = 1280;
-export const PANEL_WIDTH = 360;
-// What a card click does: select (panel), else go to the running agent, else open the task in Kanzo.
+export const PANEL_WIDTH = 380;
+// The window's width from Mission Control's own: the shown Tasks block takes PANEL_WIDTH of it.
+export const fullWidth = (width, taskShown) => (width ?? 0) + (taskShown ? PANEL_WIDTH : 0);
+// What a card click does: open the task in the panel, else go to the running agent, else open the task in Kanzo.
 export function clickAction({ width, agent }) {
   if ((width ?? 0) >= PANEL_MIN_WIDTH) return "panel";
   return agent ? "session" : "kanzo";
@@ -69,27 +72,16 @@ export function kanzoBase(configText) {
 export const boardUrl = (base, project) => `${base.replace(/\/+$/, "")}/#${encodeURIComponent(project)}`;
 export const taskUrl = (base, project, id) => `${boardUrl(base, project)}/${id}`;
 
-// The factory's branch for a task (launch.js branchFor / leadBranchFor).
-export const branchName = (project, id, tags) => `factory/${project}-${(tags ?? []).includes("goal") ? "goal-" : ""}${id}`;
-
 // Markdown emphasis and code ticks read as noise in a small preview.
 export const plain = (text) => String(text ?? "").replace(/\*\*|__|`/g, "").trim();
-
-// The last few comments, newest first, each cut to a short preview.
-export function recentComments(comments, count = 3, max = 280) {
-  return [...(comments ?? [])].reverse().slice(0, count).map((c) => {
-    const body = plain(c.body);
-    return { author: c.author ?? "", at: c.created_at ?? c.at ?? null, body: body.length > max ? body.slice(0, max - 1).trimEnd() + "…" : body };
-  });
-}
 
 // Board order is Needs you, Queue, Working, Review (`merge`), Done.
 export const BOARD_COLUMNS = ["needs", "queue", "working", "merge", "done"];
 
-// The board's width (window minus panel margins and padding, and the detail panel when open); Done is the
+// The board's width (window minus panel margins and padding, and the Tasks panel when open); Done is the
 // first column to go when five of them would be cramped. 250: a Review card's Merge · Changes · Send back row.
 export const COLUMN_MIN = 250;
-export const showDone = (width, panelOpen) => (width ?? 0) - 64 - (panelOpen ? PANEL_WIDTH + 20 : 0) >= 5 * COLUMN_MIN + 4 * 16;
+export const showDone = (width, panelOpen) => (width ?? 0) - 64 - (panelOpen ? PANEL_WIDTH : 0) >= 5 * COLUMN_MIN + 4 * 16;
 
 // What a Done card says under its title.
 export const doneNote = (at, ago) => {
@@ -97,7 +89,7 @@ export const doneNote = (at, ago) => {
   return Number.isNaN(ms) ? "closed" : `closed ${ago(ms)} ago`;
 };
 // Follows the selected card as its task moves on the board: the same column (and role) when it is
-// still there, else wherever it went; null once it has left the board (the panel closes).
+// still there, else wherever it went; null once it has left the board.
 export function relocate(selected, status) {
   if (!selected) return null;
   if (selected.column === "goal") {
@@ -119,12 +111,6 @@ export const buttonClick = (enabled, action) => (_e, cx) => {
   if (enabled) action(cx);
 };
 
-const ROLES = { worker: "Worker", reviewer: "Review", review: "Review", lead: "Lead" };
-export const roleLabel = (role) => (role ? ROLES[role] ?? role : null);
-
-// What the detail panel says when Kanzo's answer is not a task.
-export const detailError = (status) => (status === 404 ? "Task not found" : "Kanzo didn't answer");
-
 // A space's color as the dock keeps it (shared "space.colors": a theme color name or #rrggbb, as
 // kit.js spaceColor), else the theme's accent.
 export const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
@@ -143,18 +129,4 @@ export function onColor(hex) {
     return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
   });
   return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.45 ? "#1d1d1f" : "#ffffff";
-}
-
-// A goal's tasks (tagged g<id>), each with where it is: its board column, else its Kanzo status.
-const COLUMN_LABELS = { needs: "Needs you", queue: "Queue", working: "Working", merge: "Review", done: "Done" };
-const STATUS_LABELS = { todo: "To do", doing: "Doing", review: "Review", done: "Done" };
-export function goalChildren(tasks, project, goalId, status) {
-  return (tasks ?? [])
-    .filter((t) => t.project === project && (t.tags ?? []).includes(`g${goalId}`))
-    .map((t) => {
-      const ref = `${t.project}#${t.id}`;
-      const col = BOARD_COLUMNS.find((c) => (status?.[c] ?? []).some((x) => x.ref === ref));
-      return { ref, id: t.id, title: t.title, done: t.status === "done", where: col ? COLUMN_LABELS[col] : STATUS_LABELS[t.status] ?? t.status };
-    })
-    .sort((a, b) => Number(a.done) - Number(b.done) || a.id - b.id);
 }
