@@ -51,12 +51,19 @@ export function worktreeFolder({ directory, home, repo, project, id }) {
   return `${root.replace(/\/+$/, "")}/${name}/factory-${project}-${id}`;
 }
 
-// The Tasks panel (the "task" block of layouts/c-studio-mc.json, c-studio-tasks) needs room beside four
-// columns; below this window width a click acts at once.
+// The Tasks panel (c-studio-tasks in a frameless window over Mission Control's right side) needs room
+// beside four columns; below this window width a click acts at once.
 export const PANEL_MIN_WIDTH = 1280;
+// What the board gives up for it: the panel (368) and the gap before it (12).
 export const PANEL_WIDTH = 380;
-// The window's width from Mission Control's own: the shown Tasks block takes PANEL_WIDTH of it.
-export const fullWidth = (width, taskShown) => (width ?? 0) + (taskShown ? PANEL_WIDTH : 0);
+export const PANEL_TOP = 68;
+const PANEL_EDGE = 12;
+// The panel's window: in line with Mission Control's own panel (68 px down, 12 px from the edges), so
+// Mission Control never resizes and its × stays put.
+export const panelRect = (width, height) => ({
+  x: (width ?? 0) - PANEL_EDGE - (PANEL_WIDTH - PANEL_EDGE), y: PANEL_TOP,
+  width: PANEL_WIDTH - PANEL_EDGE, height: Math.max(0, (height ?? 0) - PANEL_TOP - PANEL_EDGE),
+});
 // What a card click does: open the task in the panel, else go to the running agent, else open the task in Kanzo.
 export function clickAction({ width, agent }) {
   if ((width ?? 0) >= PANEL_MIN_WIDTH) return "panel";
@@ -82,6 +89,10 @@ export const BOARD_COLUMNS = ["needs", "queue", "working", "merge", "done"];
 // first column to go when five of them would be cramped. 250: a Review card's Merge · Changes · Send back row.
 export const COLUMN_MIN = 250;
 export const showDone = (width, panelOpen) => (width ?? 0) - 64 - (panelOpen ? PANEL_WIDTH : 0) >= 5 * COLUMN_MIN + 4 * 16;
+// Done's share of the board when shown (a fifth of it, gaps aside), else 0: it folds to this width and back
+// instead of popping, so the other four columns ease rather than jump.
+export const doneWidth = (width, panelOpen) =>
+  showDone(width, panelOpen) ? Math.floor(((width ?? 0) - 64 - (panelOpen ? PANEL_WIDTH : 0) - 4 * 16) / 5) : 0;
 
 // What a Done card says under its title.
 export const doneNote = (at, ago) => {

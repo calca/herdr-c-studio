@@ -13,6 +13,13 @@ export function focusNews(focus, seen, now, maxAge = FOCUS_MAX_AGE) {
   return { project: String(focus.project), id: focus.id, at };
 }
 
+// The footer's Chat / New session row. Mission Control's tasks are the factory's, and so is any task
+// with a live factory session: only its "<Role> at work · Open session" row shows there.
+export const manualActions = (host, ses) => host !== "mc" && !ses;
+
+// What a Mission Control panel hands to the copy that replaces it when the window resizes.
+export const MC_STATE = "c-studio-tasks.mcState";
+
 // The factory's live session on a task (shared "c-studio-factory.sessions": {ref, role, terminal, goal}):
 // its worker or reviewer first, else the lead running it as a goal (a lead's ref is its goal's).
 // `live`: the terminals that still run.

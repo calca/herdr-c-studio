@@ -3,12 +3,12 @@
 // terminals step aside and the window glass shows behind the cards.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
-import { spaces, agents, panes, run, theme, shared, setShared, window, layoutOptions, settings, hc, openOverlay, nextCommand, home, exec, readTextFile } from "herdr";
+import { spaces, agents, panes, run, theme, shared, setShared, window, layoutOptions, settings, hc, openOverlay, closeOverlay, nextCommand, home, exec, readTextFile } from "herdr";
 import { parsePrompt, keysFor } from "./prompt.js";
 import { factoryDot, factoryIconColor, factoryShown, mixTint } from "./ctas.js";
 import { withRequest, requestId, workingNote, needsNote, GOAL_WORDS, boardSig, worktreeFolder, mergeBlocked,
-  PANEL_MIN_WIDTH, clickAction, kanzoBase, taskUrl, plain, fullWidth,
-  relocate, buttonClick, boardUrl, spaceAccent, onColor, noticeOf, NOTICE_MS, showDone, doneNote, leadNote, chipText } from "./factory.js";
+  PANEL_MIN_WIDTH, clickAction, kanzoBase, taskUrl, plain, panelRect, PANEL_WIDTH,
+  relocate, buttonClick, boardUrl, spaceAccent, onColor, noticeOf, NOTICE_MS, showDone, doneWidth, COLUMN_MIN, doneNote, leadNote, chipText } from "./factory.js";
 import { openReusingTab } from "./open-tab.js";
 
 const SCOPE = "c-studio-mc.space";
@@ -24,13 +24,16 @@ const RESULTS = "c-studio-factory.results";
 const NEW_GOAL = "c-studio-mc.newGoal";
 // While the Factory view is on screen the factory keeps its board fresh, even when it is off.
 const WATCHING = "c-studio-mc.watching";
-// A card's task opens in the real Tasks view (mods/c-studio-tasks), the layout's hidden "task" block:
-// this view sets TASK_FOCUS = { project, id, at } and shows the block; null closes it (either side).
+// A card's task opens in the real Tasks view (mods/c-studio-tasks) in a frameless window over this
+// view's right side (panelRect), which the board makes room for: Mission Control itself never resizes.
+// This view sets TASK_FOCUS = { project, id, at } and opens the window; null closes it (either side).
 // c-studio-tasks/focus.js reads the same key. MC_GO: Tasks asks this view to open a factory session.
 const TASK_FOCUS = "c-studio-tasks.focus";
-const TASK_BLOCK = "task";
+const TASK_WIN = "c-studio-mc.taskWindow";
+const IN = 240;
 const MC_GO = "c-studio-mc.go";
 const OUT = 180;
+const RESIZE_SETTLE = 120;
 // Settings › Look › Transparency (c-studio's option; read from settings.json outside that layout).
 const LEVEL = { high: ["canvas", "studio-glass"], medium: ["canvas-medium", "glass-medium"], low: ["canvas-low", "glass-low"], off: ["chrome", "surface"] };
 function level(t) {
@@ -133,14 +136,17 @@ export default class MissionControl extends View {
     this.notice = null;
     this.newGoalSeen = 0;
     cx.timer.every(300, (c) => this.poll(c));
+    // Tasks closed the panel (its × or Esc): the board widens as it fades.
+    cx.timer.every(80, (c) => { if (this.selected && !this.isOpen()) this.unselect(c); });
     // The card whose task is open in the Tasks panel ({ref, id, title, column, role, at}: `at` is its focus request).
     this.selected = null;
-    this.taskShown = false;
-    this.width = 0;
+    // The Tasks window's overlay id while it is open (also while it fades out).
+    this.taskWin = null;
+    this.width = 0; this.height = 0;
     this.goSeen = Date.now();
-    // A fresh Mission Control opens with the panel closed (its shown/hidden click is saved).
     if (shared(TASK_FOCUS)) setShared(TASK_FOCUS, null);
-    this.hideTask(null);
+    // A window left by an earlier copy of this view (a reload) goes too.
+    if (shared(TASK_WIN)) { closeOverlay(shared(TASK_WIN)); setShared(TASK_WIN, null); }
     this.kanzo = kanzoBase(null);
     readTextFile(home() + "/kanzo/config.toml").then((text) => { this.kanzo = kanzoBase(text); }).catch(() => {});
     this.firstLoaded = Boolean(shared(FACTORY_STATUS)?.loaded);
@@ -154,7 +160,7 @@ export default class MissionControl extends View {
   // A card click: its task in the Tasks panel when there is room, else the agent at work, else the task in Kanzo.
   // The same card again closes the panel.
   pick(card, agent, cx) {
-    const act = clickAction({ width: fullWidth(this.width, this.taskShown), agent });
+    const act = clickAction({ width: this.width, agent });
     if (act === "session") return this.go(agent, cx);
     if (act === "kanzo") return this.openKanzo(card.id);
     if (this.isOpen() && this.selected.ref === card.ref && this.selected.column === card.column) return this.unselect(cx);
@@ -163,9 +169,34 @@ export default class MissionControl extends View {
     const at = Date.now();
     this.selected = { ...card, at };
     setShared(TASK_FOCUS, { project, id: card.id, at });
-    run("layout.show", { id: TASK_BLOCK });
-    this.taskShown = true;
+    // An open window follows the new request; a new one reads it as it starts.
+    if (!this.taskWin) this.openTaskWin();
     cx.notify();
+  }
+
+  // `replaces`: the windows a resize left out of line. The new copy takes over the task, goal trail and
+  // draft (and what was loaded), shows at once without a fade, and closes them: the swap doesn't show.
+  openTaskWin(replaces = null) {
+    const r = panelRect(this.width, this.height);
+    if (!replaces) this.swapSize = `${this.width}x${this.height}`;
+    this.taskWin = openOverlay({ mod: "c-studio-tasks", kind: "window", frame: "none", props: { host: "mc", replaces },
+      width: r.width, height: r.height, at: { x: r.x, y: r.y } });
+    setShared(TASK_WIN, this.taskWin);
+  }
+
+  // Overlay windows can't be moved or resized, so a resize swaps the panel for one in line: at once, at most
+  // every RESIZE_SETTLE ms while the window is being dragged, and once more when it stops.
+  realign(cx) {
+    const swap = () => {
+      if (!this.taskWin || !this.isOpen() || this.swapSize === `${this.width}x${this.height}`) return;
+      this.swapAt = Date.now(); this.swapSize = `${this.width}x${this.height}`;
+      // Every window this one may still have to close (a swap can be overtaken before it shows).
+      this.oldWins = [...(this.oldWins ?? []), this.taskWin].slice(-8);
+      this.openTaskWin(this.oldWins);
+    };
+    if (Date.now() - (this.swapAt ?? 0) >= RESIZE_SETTLE) swap();
+    const at = (this.resizeAt = Date.now());
+    cx.timer.after(RESIZE_SETTLE, (c) => { if (at === this.resizeAt) { swap(); c.notify(); } });
   }
 
   // The panel is open for this view's selection (Tasks' × or Esc clears the request).
@@ -173,7 +204,7 @@ export default class MissionControl extends View {
     return Boolean(this.selected) && shared(TASK_FOCUS)?.at === this.selected.at;
   }
 
-  // Closes the panel: Tasks fades out on the cleared request, then the block hides.
+  // Closes the panel: Tasks fades out on the cleared request, then the window goes and the board widens.
   unselect(cx) {
     this.selected = null;
     if (shared(TASK_FOCUS)) setShared(TASK_FOCUS, null);
@@ -182,7 +213,10 @@ export default class MissionControl extends View {
   }
 
   hideTask(cx) {
-    const hide = () => { run("layout.hide", { id: TASK_BLOCK }); this.taskShown = false; };
+    const hide = () => {
+      for (const w of [this.taskWin, ...(this.oldWins ?? [])]) if (w) closeOverlay(w);
+      this.taskWin = null; this.oldWins = []; this.swapSize = null; setShared(TASK_WIN, null);
+    };
     if (!cx?.timer) return hide();
     cx.timer.after(OUT, (c) => { if (!this.selected) { hide(); c.notify(); } });
   }
@@ -202,8 +236,6 @@ export default class MissionControl extends View {
 
   // The palette's New goal…, and the factory's answers to this view's requests.
   poll(c) {
-    // Tasks closed the panel (its × or Esc).
-    if (this.selected && !this.isOpen()) this.unselect(c);
     // Tasks' Open session: the same as a click on the agent's card.
     const go = shared(MC_GO);
     if (go?.at > this.goSeen) {
@@ -353,7 +385,7 @@ export default class MissionControl extends View {
     if (this.leaving) return;
     this.leaving = true;
     this.shown = false;
-    if (this.selected || this.taskShown) { this.selected = null; setShared(TASK_FOCUS, null); }
+    if (this.selected || this.taskWin) { this.selected = null; setShared(TASK_FOCUS, null); }
     const back = () => {
       this.hideTask(null);
       if (shared("dock.pinned") === true) setShared("c-studio.mc-return", Date.now());
@@ -374,6 +406,8 @@ export default class MissionControl extends View {
   render() {
     const stop = (_e, cx) => cx.stop_propagation();
     const fade = { duration: this.leaving ? OUT : 260, easing: "ease-out" };
+    // Room for the Tasks window beside the board, kept while it fades out: the board widens after, never under it.
+    const roomy = Boolean(this.selected || this.taskWin) && shared(VIEW) === "factory";
     // The accent is the color of the factory project's space (this layout keeps the base theme);
     // the theme's accent when there is no factory space or it has no color.
     const base = theme();
@@ -549,7 +583,7 @@ export default class MissionControl extends View {
       const sessions = shared(FACTORY_SESSIONS) ?? [];
       const sessionOf = (ref, role) => sessions.find((x) => x.ref === ref && x.role === role);
       // Card clicks: the Tasks panel when it fits, else the agent's session, else Kanzo.
-      const wide = fullWidth(this.width, this.taskShown) >= PANEL_MIN_WIDTH;
+      const wide = this.width >= PANEL_MIN_WIDTH;
       const open = this.isOpen();
       const agentFor = (ref) => {
         const x = sessions.find((y) => y.ref === ref && y.role !== "lead" && agentOf.has(y.terminal)) ?? sessions.find((y) => y.ref === ref && agentOf.has(y.terminal));
@@ -557,8 +591,13 @@ export default class MissionControl extends View {
       };
       // The highlight follows its task across columns; once the task leaves the board the panel stays (you may be in it).
       if (open && fs?.loaded) this.selected = relocate(this.selected, fs) ?? this.selected;
-      // Done is the first column to go when the board gets narrow (as showDone says).
-      const done = showDone(fullWidth(this.width, this.taskShown), this.taskShown);
+      // Done is the first column to go when the board gets narrow (as showDone says). It folds away (and
+      // back) with the panel's timing rather than popping; a plain resize moves it without easing.
+      const done = showDone(this.width, roomy), doneW = doneWidth(this.width, roomy);
+      if (doneW) this.doneCol = doneW;
+      if (this.doneShown !== undefined && done !== this.doneShown) this.doneEaseUntil = Date.now() + IN;
+      this.doneShown = done;
+      const doneEase = { duration: Date.now() < (this.doneEaseUntil ?? 0) ? (done ? IN : OUT) : 1, easing: "ease-out" };
       const isSel = (ref, column) => open && this.selected.ref === ref && this.selected.column === column;
       const pickOf = (q, column, a, role) => (cx) => this.pick({ ref: q.ref, id: q.id, title: q.title, column, role: role ?? null }, a, cx);
       const working = (fs?.working ?? []).map((w) => {
@@ -730,9 +769,14 @@ export default class MissionControl extends View {
             "Nothing to take"))
           .child(column("working", "Working", mark("working", 8, !working.length), working, "Nobody working"))
           .child(column("merge", "Review", dot(t.accent), (fs?.merge ?? []).map(mergeCard), "Nothing to review"))
-          .when(done, (el) => el.child(column("done", "Done", mark("done", 8, !(fs?.done ?? []).length),
-            (fs?.done ?? []).map((q) => taskCard(`mc-d-${q.ref}`, q, doneNote(q.at, ago), t.dim,
-              pickOf(q, "done", null), null, isSel(q.ref, "done"))), "Nothing closed today"))))))
+          // Its own 16 px gap sits inside it (ml -16 cancels the board's), so folded it takes no room at all;
+          // the column keeps its width inside and is clipped, never reflowed.
+          .child(div().id("mc-done-fold").flex_none().ml(-16).overflow_hidden()
+            .w(doneW ? doneW + 16 : 0).opacity(doneW ? 1 : 0)
+            .transition("width", doneEase).transition("opacity", doneEase)
+            .child(div().pl(16).w((this.doneCol ?? COLUMN_MIN) + 16).flex().child(column("done", "Done", mark("done", 8, !(fs?.done ?? []).length),
+              (fs?.done ?? []).map((q) => taskCard(`mc-d-${q.ref}`, q, doneNote(q.at, ago), t.dim,
+                pickOf(q, "done", null), null, isSel(q.ref, "done"))), "Nothing closed today")))))))
         .when(this.sheet, (el) => el.child(sheet()));
     };
 
@@ -750,7 +794,13 @@ export default class MissionControl extends View {
       .child(chip(null)).children(all.map(chip));
 
     return v_flex().id("c-studio-mc").track_focus(this.handle).size_full().bg(level(t).canvas)
-      .on_size_change((size, cx) => { if (size.width !== this.width) { this.width = size.width; cx.notify(); } })
+      .on_size_change((size, cx) => {
+        if (size.width === this.width && size.height === this.height) return;
+        this.width = size.width; this.height = size.height;
+        // The Tasks window is placed in pixels: a copy in line replaces it (at once, then throttled while dragging).
+        if (this.taskWin && this.isOpen()) this.realign(cx);
+        cx.notify();
+      })
       .on_key_down((e, cx) => {
         const k = e.key, n = Math.max(1, ordered.length);
         if (this.sheet) {
@@ -788,7 +838,8 @@ export default class MissionControl extends View {
           .bg(glass(t, 0.6)).text_color(t.muted).hover((h) => h.bg(glass(t, 0.65)).text_color(fg))
           .on_mouse_down("left", stop).on_click((_e, cx) => this.close(cx)).child(svg("mods/workspace-chrome/x.svg").size(15))))
       // The dark panel, like the spaces dock.
-      .child(v_flex().id("mc-panel").flex_1().min_h(0).mt(10).mx(12).mb(12).rounded(16).bg(level(t).glass)
+      // The board makes room for the Tasks window by easing this gap open (the window lands in it).
+      .child(h_flex().flex_1().min_h(0).items_stretch().child(v_flex().id("mc-panel").flex_1().min_w(0).mt(10).mx(12).mb(12).rounded(16).bg(level(t).glass)
         .when(view === "factory", (el) => el.child(v_flex().flex_1().min_h(0).opacity(this.shown ? 1 : 0).transition("opacity", fade).child(factoryView())))
         .when(view === "agents", (el) => el.child(filters()).child(v_flex().id("mc-body").flex_1().min_h(0).overflow_y_scroll().px(20).py(18).gap(24)
           .opacity(this.shown ? 1 : 0).transition("opacity", fade)
@@ -797,7 +848,9 @@ export default class MissionControl extends View {
         .child(h_flex().h(36).flex_none().px(20).items_center().gap(16).text_size(11.5).text_color(t.muted).border_t(1).border_color(fg + "14")
           .opacity(this.shown ? 1 : 0).transition("opacity", fade)
           .when(view === "agents", (el) => el.child("↩ go").child("1–9 answer").child("arrows choose").child("tab space").child("i idle").child("f factory"))
-          .when(view === "factory", (el) => el.child(fullWidth(this.width, this.taskShown) >= PANEL_MIN_WIDTH ? "click a card for its task" : "click a card to open").child("⌘N new goal").child("f agents"))
-          .child("esc close")));
+          .when(view === "factory", (el) => el.child(this.width >= PANEL_MIN_WIDTH ? "click a card for its task" : "click a card to open").child("⌘N new goal").child("f agents"))
+          .child("esc close")))
+        .child(div().flex_none().w(roomy ? PANEL_WIDTH : 0)
+          .transition("width", { duration: roomy ? IN : OUT, easing: "ease-out" })));
   }
 }

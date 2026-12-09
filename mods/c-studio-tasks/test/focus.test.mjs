@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { focusNews, factorySession, FOCUS_MAX_AGE } from "../focus.js";
+import { focusNews, factorySession, manualActions, FOCUS_MAX_AGE } from "../focus.js";
 
 test("focusNews takes a request once, and only while it is fresh", () => {
   const f = { project: "factory-demo", id: 47, at: 1000 };
@@ -24,4 +24,12 @@ test("factorySession prefers the task's worker, else its live lead", () => {
   assert.equal(factorySession(sessions, live, "p", 48), null);
   assert.equal(factorySession(sessions, live, "q", 47), null);
   assert.equal(factorySession(undefined, live, "p", 47), null);
+});
+
+test("manualActions: Chat / New session only for tasks the factory doesn't run", () => {
+  const ses = { ref: "p#47", role: "worker", terminal: "t2" };
+  assert.equal(manualActions(null, null), true);
+  assert.equal(manualActions(null, ses), false);
+  assert.equal(manualActions("mc", null), false);
+  assert.equal(manualActions("mc", ses), false);
 });

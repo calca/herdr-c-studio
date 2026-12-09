@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { withRequest, workingNote, needsNote, boardSig, worktreeFolder, clickAction, fullWidth, kanzoBase, taskUrl, relocate, buttonClick, boardUrl, spaceAccent, onColor, mergeBlocked, BOARD_COLUMNS, showDone, doneNote, leadNote, chipText, MERGE_RETRY_MS, noticeOf } from "../factory.js";
+import { withRequest, workingNote, needsNote, boardSig, worktreeFolder, clickAction, panelRect, kanzoBase, taskUrl, relocate, buttonClick, boardUrl, spaceAccent, onColor, mergeBlocked, BOARD_COLUMNS, showDone, doneWidth, doneNote, leadNote, chipText, MERGE_RETRY_MS, noticeOf } from "../factory.js";
 
 test("withRequest keeps the requests already there", () => {
   const theirs = { id: "a", kind: "merge", ref: "p#1" };
@@ -34,10 +34,9 @@ test("worktreeFolder matches the factory's worktree path", () => {
   assert.equal(worktreeFolder({ directory: "/w/", home: "/h", repo: "/r/app", project: "p", id: 3 }), "/w/app/factory-p-3");
 });
 
-test("fullWidth adds back the shown Tasks panel", () => {
-  assert.equal(fullWidth(900, true), 1280);
-  assert.equal(fullWidth(900, false), 900);
-  assert.equal(fullWidth(undefined, false), 0);
+test("panelRect lines the Tasks window up with Mission Control's panel", () => {
+  assert.deepEqual(panelRect(1600, 1000), { x: 1220, y: 68, width: 368, height: 920 });
+  assert.deepEqual(panelRect(undefined, 40), { x: -380, y: 68, width: 368, height: 0 });
 });
 
 test("clickAction opens the panel when wide, else the session, else Kanzo", () => {
@@ -137,4 +136,11 @@ test("a lead's second line names its goal and progress; chips cut long goal titl
   assert.equal(leadNote(undefined, "Goal"), "Goal · listening");
   assert.equal(chipText("Add a divide function"), "Add a divide fu…");
   assert.equal(chipText("Short"), "Short");
+});
+
+test("doneWidth: a fifth of the board while Done fits, 0 once it folds", () => {
+  assert.equal(doneWidth(1440, false), Math.floor((1440 - 64 - 64) / 5));
+  assert.equal(doneWidth(1440, true), 0);
+  assert.equal(doneWidth(1900, true), Math.floor((1900 - 64 - 380 - 64) / 5));
+  assert.equal(doneWidth(undefined, false), 0);
 });

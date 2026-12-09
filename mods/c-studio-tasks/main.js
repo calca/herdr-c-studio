@@ -3,24 +3,28 @@
 // their settings and the chosen one is shared("tasks.provider").
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar } from "gpui-base";
-import { theme, exec, readTextFile, home, appHome, shared, setShared, focused, spaces, layoutOptions, settings, agents, run, props } from "herdr";
+import { theme, exec, readTextFile, home, appHome, shared, setShared, focused, spaces, layoutOptions, settings, agents, run, props, closeOverlay } from "herdr";
 import { PROVIDERS, pickProvider } from "./providers/index.js";
 import { sendToChat, newSession, chatTarget } from "./agent.js";
 import { openReusingTab } from "./open-tab.js";
-import { FOCUS, focusNews, factorySession } from "./focus.js";
+import { FOCUS, focusNews, factorySession, manualActions, MC_STATE } from "./focus.js";
 import { childState, goalProgress, reviewAccent } from "./goal.js";
+import { DETAILS, cachePut, cacheGet, sections, revealed } from "./skeleton.js";
 
 const ICON = (n) => `mods/c-studio-tasks/${n}.svg`;
 const CHROME = (n) => `mods/workspace-chrome/${n}.svg`;
 const FILTERS = [["all", "All", ICON("list")], ["human", "Human", ICON("user")], ["agents", "Agents", ICON("bot")]];
 const RETRY_MS = 10000;
 const DESCRIPTION_MAX = 700;
+// Skeleton → content: a 150 ms cross-fade, and a slow breath (one soft opacity step) while waiting.
+const REVEAL = { duration: 150, easing: "ease-out" };
+const BREATH = { from: 0.6, to: 1, period: 1800 };
 // The factory's live sessions (c-studio-factory), and Mission Control's request to open one.
 const FACTORY_SESSIONS = "c-studio-factory.sessions";
 const MC_GO = "c-studio-mc.go";
-// Hosted in Mission Control (layouts/c-studio-mc.json, props.host "mc"): this copy paints the
-// window's frost around its panel, as c-studio-mc draws its own (MC_TOP: its header and margin).
-const MC_TOP = 68;
+// Hosted in Mission Control (a frameless window c-studio-mc opens with props.host "mc"): this copy
+// draws the glass panel itself, like Mission Control's own.
+const ROLE = { lead: "Lead", worker: "Worker", reviewer: "Reviewer" };
 
 // As c-studio-mc/main.js level(): Settings › Look › Transparency, read from settings.json there.
 const LEVEL = { high: ["canvas", "studio-glass"], medium: ["canvas-medium", "glass-medium"], low: ["canvas-low", "glass-low"], off: ["chrome", "surface"] };
@@ -53,10 +57,13 @@ export default class Tasks extends View {
     this.status = localStorage.getItem("status") || "todo";
     this.filter = localStorage.getItem("filter") || "all";
     this.state = "loading"; this.tasks = []; this.statuses = []; this.projects = [];
+    // The board's statuses and projects as last seen, so a new copy's skeleton is short.
+    const seen = shared(DETAILS);
+    if (seen?.statuses?.length) { this.statuses = seen.statuses; this.projects = seen.projects ?? []; }
     this.seq = 0; this.dirty = false; this.menu = null;
     this.input = TextareaState.new({ placeholder: "Reply…  (cmd+enter sends)" });
     this.input.set_auto_grow(1, 6);
-    this.input.on("change", (_e, cx) => { this.draft = this.input.value(); cx.notify(); });
+    this.input.on("change", (_e, cx) => { this.draft = this.input.value(); this.saveMc(); cx.notify(); });
     // Enter breaks the line; cmd+enter sends.
     this.input.on("submit", (e, cx) => { if (e.secondary) this.send(cx); });
     this.input.on("focus", (_e, cx) => { this.typing = true; cx.notify(); });
@@ -74,6 +81,33 @@ export default class Tasks extends View {
       else if (this.state === "down" && Date.now() >= this.retryAt) this.load(cx);
     });
     cx.timer.every(80, (cx) => this.followFocus(cx));
+    // Mission Control's window resized: this copy takes over the open one in place (same task, goal
+    // trail and draft), shows at once without a fade, then closes the old window.
+    const r = this.host === "mc" ? props()?.replaces : null;
+    this.replaces = Array.isArray(r) ? r : r ? [r] : null;
+    const f = this.replaces ? shared(FOCUS) : null;
+    if (f?.id != null && f.project) {
+      const st = shared(MC_STATE);
+      const same = st?.id === f.id;
+      this.focusSeen = Number(f.at) || 0; this.project = f.project; this.instant = true;
+      this.openTask({ id: same && st.open != null ? st.open : f.id }, cx, same ? st.stack ?? [] : []);
+      if (same && st.draft) { this.draft = st.draft; this.input.set_value(st.draft); }
+      // What the old copy had loaded shows at once; the board refreshes it behind.
+      if (same && st.detail?.id === this.open) {
+        Object.assign(this, { detail: st.detail, statuses: st.statuses ?? [], projects: st.projects ?? [], state: "ok" });
+        cx.timer.after(16, (c) => this.light(c));
+      }
+      this.saveMc();
+      cx.timer.after(900, (c) => this.light(c, true));
+    } else if (this.replaces) { for (const w of this.replaces) closeOverlay(w); this.replaces = null; }
+  }
+
+  // Mission Control's panel state, for the copy that replaces it on a resize.
+  saveMc() {
+    if (this.host !== "mc") return;
+    const f = shared(FOCUS);
+    if (f) setShared(MC_STATE, { id: f.id, open: this.open, stack: this.stack ?? [], draft: this.draft ?? "",
+      detail: this.detail?.id === this.open ? this.detail : null, statuses: this.statuses, projects: this.projects });
   }
 
   // Mission Control asked for a task (shared FOCUS, see focus.js): that project, that task.
@@ -91,10 +125,21 @@ export default class Tasks extends View {
       if (this.p && this.state !== "none") this.load(cx);
     }
     this.openTask({ id: news.id }, cx);
-    if (this.host === "mc" && !this.lit) cx.timer.after(30, (c) => { if (shared(FOCUS)) { this.lit = true; c.notify(); } });
+    // The panel comes in with the board at once; what Kanzo hasn't sent yet is a skeleton.
+    if (this.host === "mc" && !this.lit) this.light(cx, true);
   }
 
-  // Mission Control hides the block (with its fade) once the request is cleared.
+  // `force`: now; else once the task is in (a resize copy shows only when it matches the old window).
+  light(cx, force = false) {
+    if (this.host !== "mc" || this.lit || !shared(FOCUS)) return;
+    if (!force && (this.state !== "ok" || !this.detail)) return;
+    this.lit = true; cx.notify();
+    if (this.replaces) { for (const w of this.replaces) closeOverlay(w); this.replaces = null; }
+    // Shown at once; the transitions come back for the way out.
+    if (this.instant) cx.timer.after(60, (c) => { this.instant = false; c.notify(); });
+  }
+
+  // Mission Control closes the window (after this fade) once the request is cleared.
   closePanel(cx) { setShared(FOCUS, null); this.typing = false; cx.notify(); }
 
   // The task's factory session: Mission Control goes there itself (its fade, its way back).
@@ -140,8 +185,10 @@ export default class Tasks extends View {
         const [statuses, projects, tasks] = await Promise.all([p.statuses(), p.projects(), p.tasks(this.project, this.status)]);
         if (seq !== this.seq) return;
         Object.assign(this, { statuses, projects, tasks, state: "ok", error: null });
+        setShared(DETAILS, { ...(shared(DETAILS) ?? {}), statuses, projects });
         if (this.project && !projects.some((x) => x.id === this.project)) this.pick("project", null, cx);
-        if (this.open) await this.loadTask(this.open, seq);
+        this.settle(cx);
+        if (this.open) { await this.loadTask(this.open, seq); this.settle(cx); this.light(cx); }
       } catch (e) {
         // Answering but failing (a restart, an older board): retry like a board that is down.
         if (seq === this.seq) { this.error = String(e.message ?? e); if (this.state !== "ok") { this.state = "down"; this.retryAt = Date.now() + RETRY_MS; } }
@@ -155,7 +202,8 @@ export default class Tasks extends View {
       const d = await this.p.task(id);
       // A goal lists its tasks (the factory tags them g<id>).
       if (d.goal && this.p.children) d.children = await this.p.children(d.project, d.id);
-      if (seq === this.seq && this.open === id) this.detail = d;
+      if (seq === this.seq && this.open === id) { this.detail = d; this.saveMc(); }
+      setShared(DETAILS, cachePut(shared(DETAILS), d.ref ?? `${d.project}#${d.id}`, d));
     } catch (e) { if (this.open === id) this.note = String(e.message ?? e); }
   }
 
@@ -193,11 +241,59 @@ export default class Tasks extends View {
     this.note = null; this.menu = null; this.stack = stack;
     // A goal's row already knows its title: show it while the task loads.
     this.stub = task.title ? task : null;
-    this.open = task.id; this.detail = null; this.draft = ""; this.input.set_value("");
+    this.open = task.id; this.draft = ""; this.input.set_value("");
+    // Seen lately: shown at once (no skeleton) and refreshed behind.
+    const project = task.project ?? this.project;
+    this.detail = project ? cacheGet(shared(DETAILS), `${project}#${task.id}`) : null;
+    this.reveal = null; this.known = this.parts();
+    this.saveMc();
     const seq = this.seq;
     // Before the board answers, load() reads the open task itself.
-    if (this.p) cx.spawn(async (cx) => { await this.loadTask(task.id, seq); cx.notify(); });
+    if (this.p) cx.spawn(async (cx) => { await this.loadTask(task.id, seq); this.settle(cx); this.light(cx); cx.notify(); });
     cx.notify();
+  }
+
+  // The open task as far as it is known: its detail, its board row, a goal's child row, or just its id.
+  current() {
+    return this.detail ?? this.tasks.find((x) => x.id === this.open) ?? this.stub ?? (this.open != null ? { id: this.open, project: this.project } : null);
+  }
+
+  parts() { return sections(this.current(), this.statuses, this.detail); }
+
+  // Something arrived: the parts that were a skeleton cross-fade in (one frame at 0, then 150 ms to 1).
+  settle(cx) {
+    if (this.open == null) return;
+    const now = this.parts(), keys = revealed(this.known, now);
+    this.known = now;
+    if (!keys.length) return;
+    const r = (this.reveal = { keys: new Set([...(this.reveal?.keys ?? []), ...keys]), on: false });
+    cx.notify();
+    cx.timer.after(16, (c) => { if (this.reveal === r) { r.on = true; c.notify(); } });
+    cx.timer.after(REVEAL.duration + 60, (c) => { if (this.reveal === r) { this.reveal = null; c.notify(); } });
+  }
+
+  // A part that has just arrived cross-fades with its skeleton, laid on top; otherwise it is simply there.
+  part(key, known, real, skeleton) {
+    const r = this.reveal;
+    if (!known) return skeleton();
+    if (!r?.keys.has(key)) return real();
+    return div().id(`tasks-${key}-swap`).relative()
+      .child(real().opacity(r.on ? 1 : 0).transition("opacity", REVEAL))
+      .child(div().id(`tasks-${key}-skel`).absolute().top(0).left(0).right(0).opacity(r.on ? 0 : 1).transition("opacity", REVEAL).child(skeleton()));
+  }
+
+  // A skeleton line: the height of a line of `size` text, a soft bar of width `w` in it.
+  bar(t, size, w) {
+    return h_flex().w_full().items_center().text_size(size).child(div().w(0).overflow_hidden().child("\u00a0"))
+      .child(div().w(w).h(Math.round(size * 0.7)).rounded(4).bg(t.foreground + "12"));
+  }
+
+  // The body while the task loads: three lines of description and two comments.
+  skeletonBody(t) {
+    const comment = (w) => v_flex().gap(3).px(10).py(8).rounded(10).bg(t.raised).child(this.bar(t, 11, 72)).child(this.bar(t, 12, w));
+    return v_flex().gap(10).loop("opacity", BREATH)
+      .child(v_flex().child(this.bar(t, 12, "100%")).child(this.bar(t, 12, "86%")).child(this.bar(t, 12, "52%")))
+      .child(comment("90%")).child(comment("64%"));
   }
 
   send(cx) {
@@ -261,6 +357,15 @@ export default class Tasks extends View {
       .tooltip(tip)
       .when(Boolean(icon), (e) => e.child(svg(icon).size(13).flex_none().text_color(disabled ? t.dim : active ? t.foreground : t.muted)))
       .when(Boolean(label), (e) => e.child(div().truncate().child(label)));
+  }
+
+  // A footer action: quiet, icon and label centred, sharing the row.
+  action(t, id, icon, label, tip, onClick, disabled = false) {
+    return h_flex().id(id).flex_1().min_w(0).h(30).px(12).gap(6).justify_center().items_center().rounded(8)
+      .bg(t.foreground + "0d").text_size(12).font_medium().text_color(disabled ? t.dim : t.foreground).tooltip(tip)
+      .when(!disabled, (e) => e.cursor_pointer().hover((s) => s.bg(t.foreground + "17")).on_click((_e, cx) => onClick(cx)))
+      .child(svg(icon).size(13).flex_none().text_color(disabled ? t.dim : t.muted))
+      .child(div().truncate().child(label));
   }
 
   menuList(t, items, current, onPick) {
@@ -341,8 +446,7 @@ export default class Tasks extends View {
   }
 
   taskView(t) {
-    const d = this.detail, task = d ?? this.tasks.find((x) => x.id === this.open) ?? this.stub, target = chatTarget(), mc = this.host === "mc";
-    if (!task) return div().p(14).text_color(t.dim).child("Loading…");
+    const d = this.detail, task = this.current(), target = chatTarget(), known = this.parts();
     const text = d?.description ?? "", long = text.length > DESCRIPTION_MAX;
     const canSend = Boolean((this.draft ?? "").trim()) && !this.sending;
     const project = this.projects.find((x) => x.id === task.project)?.name ?? task.project;
@@ -352,35 +456,49 @@ export default class Tasks extends View {
     return v_flex().flex_1().min_h(0)
       .child(div().flex_1().min_h(0).relative()
         .child(v_flex().id("tasks-detail").absolute().inset_0().overflow_y_scroll().px(14).pb(10).gap(10).text_size(12)
-          .child(v_flex().gap(3)
-            .child(div().text_size(11).text_color(t.dim).child(`#${task.id}  ·  ${project}`))
-            .child(div().w_full().font_semibold().text_size(14).child(task.title)))
-          .child(h_flex().p(2).gap(2).rounded(15).bg(t.raised)
-            .children(this.statuses.map((s) => this.button(t, `tasks-to-${s}`, null, `Move to ${s}`, (cx) => this.setStatus(task, s, cx), { label: s, active: task.status === s, grow: true }))))
-          .child(h_flex().p(2).gap(2).rounded(15).bg(t.raised).child(who(false)).child(who(true)))
-          .when(!d, (e) => e.child(div().text_color(t.dim).child("Loading…")))
-          .when(Boolean(text), (e) => e.child(div().w_full().text_color(t.muted).child(long ? text.slice(0, DESCRIPTION_MAX) + "…" : text)))
-          .when(long, (e) => e.child(div().id("tasks-more").text_size(11).text_color(t.accent).cursor_pointer().on_click(() => openReusingTab(exec, this.p.boardUrl(task.project, task.id))).child("Read more in the board ↗")))
-          .when(Boolean(d?.children?.length), (e) => e.child(this.goalTasks(t, d)))
-          .when(Boolean(d?.comments.length), (e) => e.child(div().pt(4).text_size(11).font_medium().text_color(t.dim).child("Comments")))
-          .children((d?.comments ?? []).map((c, i) => v_flex().id(`tc-${i}`).gap(3).px(10).py(8).rounded(10).bg(t.raised)
-            .child(h_flex().gap(6).text_size(11).text_color(t.dim).child(div().font_medium().text_color(t.muted).child(c.author)).child(ago(c.at)))
-            .child(div().w_full().child(c.body)))))
+          // Each part is real once known, else a skeleton of the same height (see skeleton.js).
+          .child(this.part("head", known.head, () => v_flex().id("tasks-head").gap(3)
+              .child(div().text_size(11).text_color(t.dim).child(`#${task.id}  ·  ${project}`))
+              .child(div().w_full().font_semibold().text_size(14).child(task.title)),
+            () => v_flex().gap(3).loop("opacity", BREATH).child(this.bar(t, 11, 96)).child(div().font_semibold().child(this.bar(t, 14, "62%")))))
+          .child(this.part("controls", known.controls, () => v_flex().id("tasks-controls").gap(10)
+              .child(h_flex().p(2).gap(2).rounded(15).bg(t.raised)
+                .children(this.statuses.map((s) => this.button(t, `tasks-to-${s}`, null, `Move to ${s}`, (cx) => this.setStatus(task, s, cx), { label: s, active: task.status === s, grow: true }))))
+              .child(h_flex().p(2).gap(2).rounded(15).bg(t.raised).child(who(false)).child(who(true))),
+            () => v_flex().gap(10).child(div().h(30).rounded(15).bg(t.raised)).child(div().h(30).rounded(15).bg(t.raised))))
+          .child(this.part("body", Boolean(d), () => v_flex().id("tasks-body").gap(10)
+              .when(Boolean(text), (e) => e.child(div().w_full().text_color(t.muted).child(long ? text.slice(0, DESCRIPTION_MAX) + "…" : text)))
+              .when(long, (e) => e.child(div().id("tasks-more").text_size(11).text_color(t.accent).cursor_pointer().on_click(() => openReusingTab(exec, this.p.boardUrl(task.project, task.id))).child("Read more in the board ↗")))
+              .when(Boolean(d.children?.length), (e) => e.child(this.goalTasks(t, d)))
+              .when(Boolean(d.comments.length), (e) => e.child(div().pt(4).text_size(11).font_medium().text_color(t.dim).child("Comments")))
+              .children(d.comments.map((c, i) => v_flex().id(`tc-${i}`).gap(3).px(10).py(8).rounded(10).bg(t.raised)
+                .child(h_flex().gap(6).text_size(11).text_color(t.dim).child(div().font_medium().text_color(t.muted).child(c.author)).child(ago(c.at)))
+                .child(div().w_full().child(c.body)))),
+            () => this.skeletonBody(t))))
         .child(Scrollbar.vertical("tasks-detail").absolute().inset_0()))
-      .child(v_flex().flex_none().px(10).pt(8).pb(10).gap(8).border_t(1).border_color(t.border)
-        // The factory is at work on it: its session is one click away.
-        .when(Boolean(ses), (e) => e.child(h_flex().gap(6).items_center()
-          .child(div().pl(4).flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(`Factory · ${ses.role ?? "worker"} at work`))
-          .child(this.button(t, "tasks-factory-session", CHROME("terminal"), "Go to the agent's session", () => this.openSession(ses), { label: "Open session", active: true }))))
+      // One 30 px, 8 px-radius family: the factory's session, the reply and its send, the actions.
+      // Send is the only filled control, and only with something to send.
+      .child(v_flex().flex_none().px(10).pt(10).pb(10).gap(8).border_t(1).border_color(t.border)
+        // The factory is at work on it: who, and a way into their session, in one control.
+        .when(Boolean(ses), (e) => e.child(h_flex().id("tasks-factory-session").h(30).pl(10).pr(8).gap(8).items_center().rounded(8)
+          .bg(t.foreground + "0d").cursor_pointer().hover((s) => s.bg(t.foreground + "17"))
+          .tooltip("Go to the agent's session").on_click(() => this.openSession(ses))
+          .child(svg(CHROME("spinner")).size(12).flex_none().text_color(t.working ?? t.accent).spin(1200))
+          .child(div().flex_1().min_w(0).truncate().text_size(12).font_medium().child(`${ROLE[ses.role] ?? "Agent"} at work`))
+          .child(div().flex_none().text_size(12).text_color(t.muted).child("Open session"))
+          .child(svg(CHROME("chevron-right")).size(12).flex_none().text_color(t.muted))))
         .child(h_flex().gap(6).items_end()
           .child(div().id("tasks-reply").flex_1().min_w(0).min_h(30).px(9).py(6).flex().items_center().rounded(8).bg(t.raised).border_1().border_color(this.typing ? t.accent : t.border).cursor_text()
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Textarea.new(this.input).w_full().text_size(12).text_color(t.foreground)))
-          .child(this.button(t, "tasks-send", ICON("send"), "Comment", (cx) => this.send(cx), { disabled: !canSend })))
-        // In Mission Control there is no agent beside to chat with: New session only.
-        .child(h_flex().gap(6)
-          .when(!mc, (e) => e.child(this.button(t, "tasks-chat", ICON("play"), target ? `Paste into ${target} as a draft; you press Enter` : "No agent beside", (cx) => this.act("chat", task, cx), { label: "Chat", disabled: !target, grow: true })))
-          .child(this.button(t, "tasks-session", CHROME("plus"), "Start a new session on this task", (cx) => this.act("session", task, cx), { label: "New session", grow: true })))
-        .when(Boolean(this.note), (e) => e.child(div().text_size(11).text_color(t.ansi1).child(this.note))));
+          .child(h_flex().id("tasks-send").size(30).flex_none().justify_center().items_center().rounded(8).tooltip("Comment  ⌘↵")
+            .bg(canSend ? t.accent : t.foreground + "0d")
+            .when(canSend, (e) => e.cursor_pointer().hover((s) => s.opacity(0.85)).on_click((_e, cx) => this.send(cx)))
+            .child(svg(ICON("send")).size(13).text_color(canSend ? t.accent_foreground : t.dim))))
+        // The factory runs Mission Control's tasks and any task it is at work on: no manual Chat / New session there.
+        .when(manualActions(this.host, ses), (e) => e.child(h_flex().gap(6)
+          .child(this.action(t, "tasks-chat", ICON("play"), "Chat", target ? `Paste into ${target} as a draft; you press Enter` : "No agent beside", (cx) => this.act("chat", task, cx), !target))
+          .child(this.action(t, "tasks-session", CHROME("plus"), "New session", "Start a new session on this task", (cx) => this.act("session", task, cx)))))
+        .when(Boolean(this.note), (e) => e.child(div().px(2).text_size(11).text_color(t.ansi1).child(this.note))));
   }
 
   // A goal's tasks: Mission Control's marks (pulsing Needs you, spinner, accent Review, done dot, Queue ring),
@@ -423,7 +541,9 @@ export default class Tasks extends View {
   body(t) {
     if (this.settings) return this.settingsView(t);
     if (this.state === "none") return div().p(14).text_color(t.dim).child("No task provider: pick one in Settings");
-    if (this.state === "loading") return div().p(14).text_color(t.dim).child("Loading…");
+    if (this.state === "loading") return this.open != null ? this.taskView(t)
+      : v_flex().px(10).pt(4).gap(2).loop("opacity", BREATH).children([78, 62, 84, 55, 70].map((w) =>
+        v_flex().px(9).py(6).gap(2).child(this.bar(t, 12.5, `${w}%`)).child(this.bar(t, 11, 48))));
     if (this.state === "down") {
       return v_flex().p(14).gap(10).text_color(t.dim)
         .child(div().child(`${this.p?.name ?? this.name} is not answering at ${this.p?.url ?? "?"}`))
@@ -447,13 +567,13 @@ export default class Tasks extends View {
       .child(this.header(t))
       .child(this.body(t));
     if (this.host !== "mc") return view;
-    // Mission Control's look: the frosted window, then a glass panel in line with its own (12 px margins),
-    // fading in 260 ms and out 180 ms like it. The strip above the panel drags the window (window_drag).
-    const lv = level(t), on = this.lit && Boolean(shared(FOCUS));
-    return v_flex().id("c-studio-tasks-mc").size_full().bg(lv.canvas).pt(MC_TOP).pr(12).pb(12)
-      .child(v_flex().id("c-studio-tasks-panel").flex_1().min_h(0).rounded(16).bg(lv.glass)
-        .opacity(on ? 1 : 0).transition("opacity", { duration: on ? 260 : 180, easing: "ease-out" })
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+    // Mission Control's glass panel. It arrives as the board eases aside: a fade and a 16 px slide in
+    // 240 ms, out in 180 ms. Every press stops here, so the window never drags.
+    const on = this.lit && Boolean(shared(FOCUS)), ease = { duration: on ? 240 : 180, easing: "ease-out" }, soft = !(on && this.instant);
+    return div().id("c-studio-tasks-mc").size_full().relative().overflow_hidden()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .child(v_flex().id("c-studio-tasks-panel").absolute().top(0).bottom(0).w_full().left(on ? 0 : 16).rounded(16).bg(level(t).glass)
+        .opacity(on ? 1 : 0).when(soft, (e) => e.transition("opacity", ease).transition("left", ease))
         .child(view));
   }
 }
