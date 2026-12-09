@@ -10,10 +10,11 @@ Top to bottom:
 
 - **Tab bar (48 px, window drag area).**
   - No title bar; the traffic lights sit at (18, 22).
-  - Tabs are centered in one rounded tray, with at most 4 visible; the active tab is always shown.
+  - Tabs are centered in one rounded tray, with at most 4 visible (fewer as the window narrows); the active tab is shown until you move the window with the arrows.
+  - Borderless chevrons ‹ › (30 px, dim, faint hover) sit inside the tray, each only when tabs are hidden on that side; a click slides the window by one tab without changing the active tab. If a hidden tab on that side needs you, the chevron turns the blocked color and pulses (opacity 0.35 → 1, 1400 ms, like the tab dot).
   - The active tab is a soft pill tinted with its space's color (30% mix), with a thin space-color border and a space-colored program icon. Each tab shows its status dot first, then the agent session title or the program name.
   - Round buttons on the left of the tray:
-    - ⌄ has a badge with the number of hidden tabs and lists them.
+    - ⌄ (no number, only while tabs are hidden) lists all tabs.
     - \+ opens a new terminal.
   - Round **F** / **C** / **T** buttons on the right toggle the Files / Changes / Tasks panel.
 - **Body row** (10 px padding, 10 px gap):

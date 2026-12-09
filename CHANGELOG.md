@@ -4,6 +4,8 @@ All notable changes to C-Studio. Versions follow [Semantic Versioning](https://s
 
 ## [Unreleased]
 
+- Mission Control's button and ⌘. (now `c-studio-tabs.mc`) always open the Agents view; the Factory button opens Factory. A space's avatar shows a small dot again (working breathes), the spinner stays in the tab rows. An empty Factory column shows a still dot instead of a spinner or pulse.
+- Tab bar overflow: when tabs don't fit, ‹ and › arrows appear in the tray on the side with hidden tabs and slide the visible window one tab at a time without changing the active tab (they turn red and pulse if a hidden tab needs you). ⌄ now shows no number and only appears when something is hidden.
 - One vocabulary for states everywhere: Needs you → Working → Ready (a session that finished its turn; was "Done") → Idle in the dock, tab bar, switcher, status bar and Mission Control; the Factory board is Needs you → Queue → Working → Review (was "To merge") → Done (new: tasks closed in the last 24 h, up to 8; hides first in a narrow window). Same theme color and mark per state: pulsing dot, spinner, solid dot. The status bar counts "ready" apart from "idle".
 - Factory: the lead stands out — its goal pill spins while it runs, its card sits first in Working with a LEAD badge and the goal's progress, and every task card carries a chip with its goal.
 - Opening Kanzo (Mission Control, Tasks) reuses a browser tab already on Kanzo instead of opening a new one (Chrome, Edge, Brave, Arc, Vivaldi, Safari; others open a new tab as before). The first time, macOS asks to let Herdr control the browser.

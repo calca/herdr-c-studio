@@ -2,6 +2,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, run, openOverlay, theme, window, shared, setShared, layout, focused, nextCommand, agents, layoutOptions, settings } from "herdr";
 import { factoryDot, factoryIconColor, factoryShown } from "./factory-button.js";
+import { overflow } from "./overflow.js";
 import { glass, find, panelShown, showPanel, togglePanel, publishViewport, pinDock, tabName, newTerminal, spaceColor, closeTab, programIcon, isPinned, togglePin, keepPinnedFirst, reorderTab } from "./kit.js";
 
 const WIDE_AT = 1500;
@@ -35,6 +36,8 @@ function round(t, id, on = false) {
     .when(!on, el => el.hover(s => s.bg(glass(t, 0.65)).text_color(t.foreground)));
 }
 
+const openMc = (view) => { setShared("c-studio-mc.view", view); run("layout.switch", { name: "c-studio-mc" }); };
+
 export default class Tabs extends View {
   init(_props, cx) {
     this.pressed = null;
@@ -46,6 +49,7 @@ export default class Tabs extends View {
         else if (cmd === "close") closeTab(focused()?.tab);
         else if (cmd === "files" || cmd === "changes" || (cmd === "tasks" && tasksOn())) togglePanel(cmd);
         else if (cmd === "waiting") this.nextWaiting();
+        else if (cmd === "mc") openMc("agents");
         else if (cmd === "pin") togglePin(focused()?.tab);
         else if (cmd === "switch" || cmd === "switch_back") this.switcher(cmd === "switch" ? 1 : -1);
         c.notify();
@@ -163,10 +167,10 @@ export default class Tabs extends View {
       .child(svg("mods/workspace-chrome/layers.svg").size(15));
   }
 
-  // Mission Control (⌘.): every agent at once.
+  // Mission Control (⌘., c-studio-tabs.mc): every agent at once, always on Agents; the Factory button opens Factory.
   mcButton(t) {
     return round(t, "mc-open").tooltip("Mission Control ⌘.")
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => run("layout.switch", { name: "c-studio-mc" }))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => openMc("agents"))
       .child(svg("mods/c-studio-tabs/mc.svg").size(14));
   }
 
@@ -178,7 +182,7 @@ export default class Tabs extends View {
     const dot = factoryDot(status), color = factoryIconColor(status, space && spaceColor(t, space));
     return round(t, "factory-open").tooltip(status?.error ? String(status.error) : "Factory")
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click(() => { setShared("c-studio-mc.view", "factory"); run("layout.switch", { name: "c-studio-mc" }); })
+      .on_click(() => openMc("factory"))
       .when(Boolean(color), el => el.text_color(color))
       .relative()
       .child(svg("mods/c-studio-tabs/kanban.svg").size(15))
@@ -204,13 +208,15 @@ export default class Tabs extends View {
       .children([this.factoryButton(t)].filter(Boolean))
       .child(div().flex_1())
       .children(this.pills(t));
-    // At most max tabs in the tray, the active one always among them; the rest are in ⌄.
+    // At most max tabs in the tray, the active one among them until the arrows move the window;
+    // hidden tabs sit behind ‹ and › (one step each) and in ⌄ (all of them).
     const max = maxTabs(this.size?.width ?? 1200);
     const tabs = space?.tabs ?? [];
-    const at = tabs.findIndex(tab => tab.active);
-    const shown = tabs.length <= max ? tabs
-      : at < max ? tabs.slice(0, max) : [...tabs.slice(0, max - 1), tabs[at]];
-    const more = tabs.length - shown.length;
+    const activeId = tabs.find(tab => tab.active)?.id;
+    if (activeId !== this.activeTab) { this.activeTab = activeId; this.start = null; }
+    const win = overflow(tabs, max, this.start);
+    const { shown } = win;
+    const more = win.left.length + win.right.length;
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
     if (selected !== this.selected || active !== this.selectedIndex) {
@@ -219,6 +225,13 @@ export default class Tabs extends View {
       if (active >= 0) this.scroll.scroll_to_item(active);
     }
     const stop = (_e, cx) => cx.stop_propagation();
+    // Borderless chevron in the tray; red and pulsing when a hidden tab on that side needs you.
+    const arrow = (id, icon, blocked, step, tip) => div().id(id).size(30).flex().flex_none().items_center().justify_center().rounded(15)
+      .text_color(blocked ? t.blocked : t.dim).cursor_pointer().tooltip(tip)
+      .hover(s => s.bg(t.foreground + "14").text_color(blocked ? t.blocked : t.foreground))
+      .on_mouse_down("left", stop)
+      .on_click((_e, cx) => { cx.stop_propagation(); this.start = win.start + step; cx.notify(); })
+      .child(svg(`mods/workspace-chrome/${icon}.svg`).size(14).when(blocked, s => s.loop("opacity", { from: 0.35, to: 1, period: 1400 })));
     const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.foreground + "14").text_color(t.foreground))
       .on_mouse_down("left", stop).on_click(action).child(label);
     const all = panes();
@@ -264,7 +277,7 @@ export default class Tabs extends View {
     const compact = (this.size?.width ?? 1200) < 900;
     const widths = this.widths ?? (this.widths = {});
     const content = shown.reduce((sum, c) => sum + (widths[c.id] ?? 0) + 4, -4);
-    const overflow = more > 0 || content > (this.view ?? Infinity) + 1;
+    const clipped = more > 0 || content > (this.view ?? Infinity) + 1;
     // Tabs sit centered in one rounded tray; the panel toggles keep to the right.
     const pills = this.pills(t);
     return h_flex().id("c-studio-tabs").size_full().min_w(0).pt(10).pr(16).pl(lightsPadding).gap(4).items_center()
@@ -283,14 +296,15 @@ export default class Tabs extends View {
         .child(this.mcButton(t))
         .children([this.factoryButton(t)].filter(Boolean)))
       .child(h_flex().id("tab-tray").flex_shrink(1).min_w(0).h(38).gap(4).items_center().rounded(19)
+        .when(win.left.length > 0, el => el.child(arrow("tab-prev", "chevron-left", win.blockedLeft, -1, win.blockedLeft ? "Earlier tabs · one needs you" : "Earlier tabs")))
         .child(h_flex().id("tab-scroll").flex_shrink(1).min_w(0).h_full().items_center().gap(4).overflow_x_scrollbar().track_scroll(this.scroll)
           .on_size_change((size, cx) => { this.view = size.width; if (active >= 0) this.scroll.scroll_to_item(active); cx.notify(); })
-          .children(shown.map(item))))
-      .when(overflow, el => el.child(round(t, "tab-more").relative().on_mouse_down("left", stop)
+          .children(shown.map(item)))
+        .when(win.right.length > 0, el => el.child(arrow("tab-next", "chevron-right", win.blockedRight, 1, win.blockedRight ? "Later tabs · one needs you" : "Later tabs"))))
+      .when(clipped, el => el.child(round(t, "tab-more").relative().on_mouse_down("left", stop)
         .on_click(() => { setShared("c-studio-palette.space", space?.id ?? null); run("mod.open", { name: "c-studio-palette" }); })
-        // The hidden count sits inside the button: a translucent badge over it would show a crescent.
-        .when(more > 0, b => b.w(54).gap(3).child(div().text_size(12.5).child(`${more}`)))
-        .child(svg("mods/workspace-chrome/chevron-down.svg").size(more > 0 ? 12 : 14))))
+        .tooltip("All tabs")
+        .child(svg("mods/workspace-chrome/chevron-down.svg").size(14))))
       .child(round(t, "tab-new").text_size(17).on_mouse_down("left", stop).on_click(() => this.newTab()).child("+"))
       .child(h_flex().flex_1().min_w(pills.length ? pills.length * 38 + (pills.length - 1) * 6 : 0).gap(6).items_center().justify_end().children(pills))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/c-studio-tabs/win-min.svg").size(16) : "−", () => run("window.minimize")))

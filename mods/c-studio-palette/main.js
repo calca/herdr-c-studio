@@ -44,7 +44,7 @@ const ACTIONS = [
   { label: "Close tab", hint: "⌘W", icon: "✕", go: () => closeTab(focused()?.tab) },
   { label: "Rename tab", icon: "✎", go: () => run("tab.rename") },
   { label: "Rename space", icon: "✎", go: () => run("space.rename") },
-  { label: "Mission Control", hint: "⌘.", icon: "▦", go: () => run("layout.switch", { name: "c-studio-mc" }) },
+  { label: "Mission Control", hint: "⌘.", icon: "▦", go: () => { setShared("c-studio-mc.view", "agents"); run("layout.switch", { name: "c-studio-mc" }); } },
   { label: "Factory…", icon: "⚙", go: () => openOverlay({ mod: "c-studio-factory", kind: "dialog", width: 460, height: 440 }) },
   // Mission Control opens its New goal sheet when this timestamp is newer than the last it saw.
   { label: "New goal…", icon: "+", go: () => { setShared("c-studio-mc.view", "factory"); setShared("c-studio-mc.newGoal", Date.now()); run("layout.switch", { name: "c-studio-mc" }); } },

@@ -180,13 +180,10 @@ export default class StudioDock extends View {
                 .bg(color + (s.active ? "1f" : "0f"))
                 .text_color(color)
                 .text_size(14).font_semibold().child(initial(s.name)))
-              // Same marks as the rows below: spinner, pulsing dot (needs you), solid dot (ready).
-              .when(s.status === "working", (el) => el.child(
-                div().absolute().top(-4).right(-4).size(14).rounded(7).flex().items_center().justify_center().bg(t.popover.slice(0, 7))
-                  .child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(1200))))
-              .when(s.status === "blocked" || s.status === "done", (el) => el.child(
+              // A small dot only (the spinner stays in the rows below): working breathes, needs you pulses, ready is still.
+              .when(Boolean(s.status) && s.status !== "idle", (el) => el.child(
                 div().absolute().top(-2).right(-2).size(10).rounded(5).bg(t[s.status] ?? t.dim).border(2).border_color(t.popover.slice(0, 7))
-                  .when(s.status === "blocked", (d) => d.loop("opacity", { from: 0.35, to: 1, period: 1400 })))))
+                  .when(s.status === "working" || s.status === "blocked", (d) => d.loop("opacity", { from: 0.35, to: 1, period: s.status === "blocked" ? 1400 : 1800 })))))
             .child(v_flex().flex_1().min_w(0).gap(1)
               .child(div().truncate().text_size(14.5).font_medium().when(s.active, (d) => d.font_semibold()).text_color(s.active ? t.foreground : t.muted).child(s.name))
               .child(div().truncate().text_size(11.5).text_color(t.muted).child(sub)))

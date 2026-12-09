@@ -399,7 +399,10 @@ export default class MissionControl extends View {
       return repo ? (p.branch ? `${repo} · ${p.branch}` : repo) : `tab ${a.tab_index + 1}`;
     };
     // One mark per state, as the dock and tab bar draw it: spinner, pulsing dot, solid dot, dim.
-    const mark = (st, size) => st === "working"
+    // Still (an empty column's header): a quiet dot in the state's color, nothing moving.
+    const mark = (st, size, still = false) => still
+      ? div().size(size).rounded(size / 2).flex_none().bg(t[st] ?? t.dim).opacity(0.45)
+      : st === "working"
       ? svg("mods/workspace-chrome/spinner.svg").size(size + 4).flex_none().text_color(t.working).spin(1200)
       : div().size(size).rounded(size / 2).flex_none().bg(t[st] ?? t.dim)
         .when(st === "blocked", (d) => d.loop("opacity", { from: 0.35, to: 1, period: 1400 }));
@@ -786,16 +789,16 @@ export default class MissionControl extends View {
         .child(h_flex().id("mc-main").flex_1().min_h(0).items_start()
         .when(loading, (el) => el.child(skeletonBoard()))
         .when(!loading, (el) => el.child(h_flex().id("mc-board").flex_1().min_w(0).h_full().overflow_y_scroll().px(20).py(18).gap(16).items_start()
-          .child(column("needs", "Needs you", mark("blocked", 8),
+          .child(column("needs", "Needs you", mark("blocked", 8, !(fs?.needs ?? []).length),
             (fs?.needs ?? []).map((q) => taskCard(`mc-n-${q.ref}`, q, needsNote(q), q.finished ? t.done : t.blocked,
               pickOf(q, "needs", agentFor(q.ref)), null, isSel(q.ref, "needs"))), "All clear"))
           .child(column("queue", "Queue", ring(t.muted),
             (fs?.queue ?? []).map((q) => taskCard(`mc-q-${q.ref}`, q, q.waiting.length ? waitsOn(q) : "next", q.waiting.length ? t.dim : t.muted,
               pickOf(q, "queue", agentFor(q.ref)), null, isSel(q.ref, "queue"))),
             "Nothing to take"))
-          .child(column("working", "Working", mark("working", 8), working, "Nobody working"))
+          .child(column("working", "Working", mark("working", 8, !working.length), working, "Nobody working"))
           .child(column("merge", "Review", dot(t.accent), (fs?.merge ?? []).map(mergeCard), "Nothing to review"))
-          .when(done, (el) => el.child(column("done", "Done", mark("done", 8),
+          .when(done, (el) => el.child(column("done", "Done", mark("done", 8, !(fs?.done ?? []).length),
             (fs?.done ?? []).map((q) => taskCard(`mc-d-${q.ref}`, q, doneNote(q.at, ago), t.dim,
               pickOf(q, "done", null), null, isSel(q.ref, "done"))), "Nothing closed today")))))
         .when(!loading && wide && Boolean(this.selected), (el) => el.child(detailPanel())))
