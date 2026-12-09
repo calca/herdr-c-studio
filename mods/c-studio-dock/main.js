@@ -180,6 +180,13 @@ export default class StudioDock extends View {
       // Gaps are margins on the children, so a row hidden by the filter takes no room.
       return v_flex().id(`dock-${s.id}`).pb(6)
         .on_hover((h, c) => { this.hover = h ? s.id : (this.hover === s.id ? null : this.hover); c.notify(); })
+        // A dock tab dropped anywhere on another space (its row or its tabs) moves there.
+        .on_mouse_up("left", (_e, cx) => {
+          const d = this.drag;
+          if (!d || d.space === s.id) return;
+          this.drag = null;
+          cx.spawn(async (c) => { await moveTab(d.tab, s.id); c.notify(); });
+        })
         .when(this.picking === s.id, (el) => el.on_mouse_down_out((_e, cx) => { this.picking = null; cx.notify(); }))
         .child(
           h_flex().id(`dock-row-${s.id}`).relative().h(46).px(8).gap(10).items_center().rounded(12)
@@ -187,10 +194,6 @@ export default class StudioDock extends View {
             // A dock tab dropped on another space moves there.
             .when(Boolean(moving && this.drag.space !== s.id && hovered), (el) => el.bg(color + "33")
               .child(div().absolute().right(10).px(8).h(20).flex().items_center().rounded(10).bg(color).text_size(11.5).font_semibold().text_color(t.background.slice(0, 7)).child("Sposta qui")))
-            .on_mouse_up("left", (_e, cx) => {
-              const d = this.drag; this.drag = null;
-              if (d && d.space !== s.id) cx.spawn(async (c) => { await moveTab(d.tab, s.id); c.notify(); });
-            })
             .on_mouse_down("left", (e) => {
               if (e.click_count > 1) return;
               if (s.active && open && s.tabs.length > 0) return this.toggleFold(s.id);
@@ -281,8 +284,11 @@ export default class StudioDock extends View {
             .on_hover((h, cx) => { this.hoverTab = h ? c.id : (this.hoverTab === c.id ? null : this.hoverTab); cx.notify(); })
             // Drop on another tab of the same space: take its place.
             .on_mouse_up("left", () => {
-              const d = this.drag; this.drag = null;
-              if (!d || d.space !== s.id || d.tab === c.id) return;
+              const d = this.drag;
+              // From another space: the space itself takes the drop.
+              if (!d || d.space !== s.id) return;
+              this.drag = null;
+              if (d.tab === c.id) return;
               reorderTab(d.tab, s.tabs.findIndex((x) => x.id === c.id) + 1);
             })
             // The gap above, as a child: padding would keep a hidden row 4px tall.

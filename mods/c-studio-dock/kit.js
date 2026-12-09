@@ -241,10 +241,11 @@ export async function moveTab(tabId, spaceId) {
     await hc(["keep", t]);
   }
   for (let i = 0; i < 40; i++) {
-    const landed = panes().find((p) => p.terminal === terms[0]);
+    // The new tab, not the pane: the parked one may still be listed in the old tab for a moment.
+    const landed = spaces().find((x) => x.id === to.id)?.tabs.find((c) => local(c.id) === fresh);
     if (landed) {
-      if (tab.named) run("tab.rename", { id: landed.tab, name: tab.name });
-      run("tab.select", { id: landed.tab });
+      if (tab.named) run("tab.rename", { id: landed.id, name: tab.name });
+      run("tab.select", { id: landed.id });
       run("space.select", { id: to.id });
       return true;
     }
