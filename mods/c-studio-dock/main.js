@@ -192,8 +192,6 @@ export default class StudioDock extends View {
           h_flex().id(`dock-row-${s.id}`).relative().h(46).px(8).gap(10).items_center().rounded(12)
             .hover((x) => x.bg(t.foreground + "14"))
             // A dock tab dropped on another space moves there.
-            .when(Boolean(moving && this.drag.space !== s.id && hovered), (el) => el.bg(color + "33")
-              .child(div().absolute().right(10).px(8).h(20).flex().items_center().rounded(10).bg(color).text_size(11.5).font_semibold().text_color(t.background.slice(0, 7)).child("Sposta qui")))
             .on_mouse_down("left", (e) => {
               if (e.click_count > 1) return;
               if (s.active && open && s.tabs.length > 0) return this.toggleFold(s.id);
@@ -296,7 +294,12 @@ export default class StudioDock extends View {
             .child(slot(Boolean(dropHere && above), true))
             .child(row)
             .child(slot(Boolean(dropHere && !above), false));
-        })));
+        })))
+        // A tab dragged from another space: an empty slot opens at the end, where it will land.
+        .child(div().h(moving && this.drag.space !== s.id && hovered ? 42 : 0).flex_none().overflow_hidden()
+          .transition("height", { duration: 240, easing: "ease-out" })
+          .child(div().h(38).mt(4).ml(36).mr(4).rounded(8)
+            .bg(t.foreground + "0d").border(1).border_color(t.foreground + "14")));
     };
 
     const footerButton = (id, glyph, label, action) =>
