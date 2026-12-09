@@ -88,7 +88,8 @@ export default class MissionControl extends View {
     this.at = 0;
     this.shown = false;
     this.leaving = false;
-    this.idleOpen = true;
+    // Idle open or folded is remembered across openings.
+    this.idleOpen = shared("c-studio-mc.idleOpen") !== false;
     cx.timer.after(30, (c) => { if (!this.leaving) { this.shown = true; c.notify(); } });
     cx.timer.every(20000, (c) => c.notify());
     this.prompts = new Map();
@@ -200,6 +201,11 @@ export default class MissionControl extends View {
   }
 
   // The panel is open for this view's selection (Tasks' × or Esc clears the request).
+  toggleIdle() {
+    this.idleOpen = !this.idleOpen;
+    setShared("c-studio-mc.idleOpen", this.idleOpen);
+  }
+
   isOpen() {
     return Boolean(this.selected) && shared(TASK_FOCUS)?.at === this.selected.at;
   }
@@ -517,7 +523,7 @@ export default class MissionControl extends View {
       return v_flex().gap(10)
         .child(h_flex().id(`mc-h-${st}`).gap(8).items_center()
           .when(st === "idle", (el) => el.cursor_pointer().on_mouse_down("left", stop)
-            .on_click((_e, cx) => { this.idleOpen = !this.idleOpen; cx.notify(); }))
+            .on_click((_e, cx) => { this.toggleIdle(); cx.notify(); }))
           .child(mark(st, 8))
           .child(div().text_size(12).font_semibold().text_color(st === "idle" ? t.muted : fg).child(label.toUpperCase()))
           .child(div().text_size(12).font_semibold().text_color(st === "idle" ? t.dim : t[st]).child(String(mine.length)))
@@ -822,7 +828,7 @@ export default class MissionControl extends View {
           const i = ids.indexOf(scope);
           setShared(SCOPE, ids[(i + (e.modifiers.shift ? -1 : 1) + ids.length) % ids.length]);
           this.at = 0;
-        } else if (k === "i") this.idleOpen = !this.idleOpen;
+        } else if (k === "i") this.toggleIdle();
         else if (/^[1-9]$/.test(k) && this.promptOf(sel)) return (cx.stop_propagation(), this.answer(sel, Number(k) - 1, cx));
         else if (k === "right" || k === "down") this.at = (this.at + 1) % n;
         else if (k === "left" || k === "up") this.at = (this.at + n - 1) % n;
