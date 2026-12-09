@@ -63,6 +63,7 @@ Themes:
 - **Dock:**
   - ⌘B pins or unpins it. It auto-pins when the window is ≥1500 px wide and folds below 1400 px.
   - Dragging the sidebar edge resizes it (220–520 px, remembered). Narrowing it past the minimum folds it.
+  - An **All | Active** segmented control in the SPACES header (small rounded pill, faint fill, the chosen segment a little brighter, 11 pt muted text, no counters). Active hides tab rows that are idle or have no status; needs you, working and ready stay. Spaces always stay in place: one with nothing active shows only its name row. The focused tab of the active space stays even if idle. Hidden rows ease to zero height and fade (240 ms). Command-Shift-A (⇧⌘A, `c-studio-dock.filter`) and the palette ("Sessions: show active only" / "Sessions: show all") toggle it; the choice is saved in `c-studio-dock.filter` (`all` | `active`, default `all`). The rule lives in `c-studio-dock/filter.js` (tested in `test/filter.test.mjs`).
   - Clicking the active space collapses its tabs. A collapsed space shows a spinner + count of working agents and a dot + count of ready agents. Double-click is ignored.
   - Right-click a space for color and Rename…
   - Drag tabs to reorder them, or drop one on another space to move it (the process keeps running).
@@ -149,7 +150,7 @@ Themes:
   - `window.*`: minimize, maximize, close.
   - `app.*`: theme, palette, settings.
 - **Shared keys:**
-  - `dock.pinned`, `dock.width`, `dock.folded`, `space.colors`;
+  - `dock.pinned`, `dock.width`, `dock.folded`, `c-studio-dock.filter`, `space.colors`;
   - `c-studio.move`, `c-studio-palette.space`, `c-studio-palette.recent`, `c-studio-palette.sort`, `c-studio-mc.space`, `c-studio.recent`, `c-studio.pinned`, `c-studio-switch`, `c-studio-launch.folders`, `new-menu.agents`;
   - `c-studio-factory` (on, space, per-space settings), `c-studio-factory.lease`, `c-studio-factory.sessions` (task, tab, terminal, start time), `c-studio-factory.status` (`on`, `running`, `cap`, `error`, `loaded`, `queue`, `working`, `merge`, `needs`, `toMerge`, `goals`, `leadCap`, `results`; read by `c-studio-tabs` and `c-studio-mc`), `c-studio-factory.counts`, `c-studio-factory.inbox`, `c-studio-factory.requests`, `c-studio-factory.results`, `c-studio-mc.view`, `c-studio-mc.watching`.
 - **Programs run:**
@@ -160,7 +161,7 @@ Themes:
   - `open vscode://file/…` and `qlmanage -p`, only on a ⌘-click.
 - **Network:** nothing is fetched, except that git push/pull reaches your remote.
 - **Keys** (`keys.c-studio.json`, section `layout:c-studio`):
-  - ⌘B dock;
+  - ⌘B dock; ⇧⌘A (Command-Shift-A) dock filter All / Active;
   - ⌘J next waiting agent;
   - ⌘K / ⌘P palette;
   - ⌘. Mission Control (inside it, ⌘. and Esc go back); section `layout:c-studio-mc` has ⌘N (New goal in the Factory view);

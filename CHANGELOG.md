@@ -4,6 +4,8 @@ All notable changes to C-Studio. Versions follow [Semantic Versioning](https://s
 
 ## [Unreleased]
 
+- Dock: a small **All | Active** switch in the SPACES header. Active hides idle sessions (and those with no status) so the ones that need you, are working or are ready stand out; every space keeps its place (a space with nothing active shows just its name), and the tab you are on stays visible even if idle. Rows fold softly. Toggle it with Command-Shift-A (⇧⌘A, `c-studio-dock.filter`) or the palette ("Sessions: show active only" / "Sessions: show all"); the choice is remembered.
+- Dock: the SPACES header no longer repeats the needs-you count; the status bar already shows it.
 - Factory: clicking a card or a goal opens its task in the real Tasks view beside the board (status, Human / Agents, comments, reply, Chat / New session), in place of Mission Control's own detail panel. While the factory works on the task, an **Open session** button takes you to its agent. Click the card again, press Esc or × to close it. Chat is hidden there; New session stays.
 - Factory: the task panel now eases in (fade and a short slide) while the board slides aside, and fades out before the board widens again. Mission Control no longer shrinks for it, so its × stays in place.
 - Tasks: the footer buttons are redesigned as one calm family of controls. The factory session is a single "Lead at work · Open session ›" row, the send button fills only when there's text, and Chat / New session are quiet side-by-side buttons.

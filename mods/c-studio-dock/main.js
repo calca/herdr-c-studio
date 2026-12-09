@@ -2,6 +2,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { spaces, agents, panes, theme, run, props, placement, shared, setShared, nextCommand, keys, layout, openOverlay, layoutOptions, settings } from "herdr";
 import { glass, SIDEBAR, dockWidth, find, pinDock, tabName, newTerminal, spaceColor, closeTab, moveTab, setSpaceColor, MARK, SPACE_COLORS, programIcon, isPinned, reorderTab } from "./kit.js";
+import { FILTER, filterMode, tabShown } from "./filter.js";
 
 // Settings › Look › Transparency (c-studio's option; read from settings.json outside that layout).
 const LEVEL = { high: ["canvas", "studio-glass"], medium: ["canvas-medium", "glass-medium"], low: ["canvas-low", "glass-low"], off: ["chrome", "surface"] };
@@ -41,7 +42,9 @@ export default class StudioDock extends View {
       this.apply(shared("dock.pinned") === true);
       cx.spawn(async (c) => {
         for (;;) {
-          if ((await nextCommand()) === "toggle") this.setPinned(shared("dock.pinned") !== true);
+          const cmd = await nextCommand();
+          if (cmd === "toggle") this.setPinned(shared("dock.pinned") !== true);
+          if (cmd === "filter") this.setFilter(filterMode(shared(FILTER)) === "active" ? "all" : "active");
           c.notify();
         }
       });
@@ -83,6 +86,24 @@ export default class StudioDock extends View {
 
   setPinned(v) {
     pinDock(v);
+  }
+
+  setFilter(mode) {
+    setShared(FILTER, filterMode(mode));
+  }
+
+  // "All | Active" in the SPACES head: small and quiet, like the native segmented controls.
+  filterControl(t, mode) {
+    return h_flex().id("dock-filter").flex_none().h(20).p(2).gap(2).items_center().rounded(10).bg(t.foreground + "0d")
+      .children([["all", "All"], ["active", "Active"]].map(([id, label]) => {
+        const on = mode === id;
+        return div().id(`dock-filter-${id}`).h_full().px(6).flex().items_center().rounded(8).text_size(11)
+          .when(on, (d) => d.bg(t.foreground + "14").font_medium().text_color(t.foreground))
+          .when(!on, (d) => d.text_color(t.muted).cursor_pointer().hover((h) => h.text_color(t.foreground))
+            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .on_click((_e, cx) => { cx.stop_propagation(); this.setFilter(id); cx.notify(); }))
+          .child(label);
+      }));
   }
 
   shortcut(index) {
@@ -147,7 +168,7 @@ export default class StudioDock extends View {
     if (!open) this.picking = null;
     const list = agents();
     const all = spaces();
-    const blockedTotal = list.filter((a) => a.status === "blocked").length;
+    const mode = filterMode(shared(FILTER));
 
     const row = (s, i) => {
       const mine = list.filter((a) => a.space === s.id);
@@ -156,7 +177,8 @@ export default class StudioDock extends View {
       const folded = (shared(FOLDED) ?? []).includes(s.id);
       const color = spaceColor(t, s);
       const sub = [s.branch, `${s.tabs.length} tab${s.tabs.length === 1 ? "" : "s"}`, mine.length ? `${mine.length} agent${mine.length === 1 ? "" : "s"}` : null].filter(Boolean).join(" · ");
-      return v_flex().id(`dock-${s.id}`).gap(4).pb(6)
+      // Gaps are margins on the children, so a row hidden by the filter takes no room.
+      return v_flex().id(`dock-${s.id}`).pb(6)
         .on_hover((h, c) => { this.hover = h ? s.id : (this.hover === s.id ? null : this.hover); c.notify(); })
         .when(this.picking === s.id, (el) => el.on_mouse_down_out((_e, cx) => { this.picking = null; cx.notify(); }))
         .child(
@@ -204,7 +226,7 @@ export default class StudioDock extends View {
                 newTerminal(s.id, lead?.cwd ?? s.folder);
               }))
               .child(this.iconButton(t, `dock-close-${s.id}`, "×", () => run("space.close", { id: s.id })))))
-        .when(open && this.picking === s.id, (el) => el.child(h_flex().id(`dock-colors-${s.id}`).h(32).ml(48).gap(8).items_center()
+        .when(open && this.picking === s.id, (el) => el.child(h_flex().id(`dock-colors-${s.id}`).h(32).mt(4).ml(48).gap(8).items_center()
           .children(SPACE_COLORS.map((k) => div().id(`dock-color-${s.id}-${k}`).size(18).rounded(9).bg(MARK[k]).cursor_pointer()
             .when(shared("space.colors")?.[s.id] === k, (d) => d.border(2).border_color(t.foreground))
             .hover((d) => d.opacity(0.8))
@@ -251,7 +273,11 @@ export default class StudioDock extends View {
             .transition("height", { duration: 240, easing: "ease-out" })
             .child(div().h(38).ml(36).mr(4).when(!top, (d) => d.mt(4)).rounded(8)
               .bg(t.foreground + "0d").border(1).border_color(t.foreground + "14"));
-          return v_flex().id(`dock-tab-${c.id}`)
+          // Active filter: idle tabs fold to nothing (height and opacity ease, no jump).
+          const shown = tabShown(c, mode, s.active);
+          return v_flex().id(`dock-tab-${c.id}`).flex_none().overflow_hidden()
+            .h(shown ? 42 + (dropHere ? 42 : 0) : 0).opacity(shown ? 1 : 0)
+            .transition("height", { duration: 240, easing: "ease-out" }).transition("opacity", { duration: 200, easing: "ease-out" })
             .on_hover((h, cx) => { this.hoverTab = h ? c.id : (this.hoverTab === c.id ? null : this.hoverTab); cx.notify(); })
             // Drop on another tab of the same space: take its place.
             .on_mouse_up("left", () => {
@@ -259,6 +285,8 @@ export default class StudioDock extends View {
               if (!d || d.space !== s.id || d.tab === c.id) return;
               reorderTab(d.tab, s.tabs.findIndex((x) => x.id === c.id) + 1);
             })
+            // The gap above, as a child: padding would keep a hidden row 4px tall.
+            .child(div().h(4).flex_none())
             .child(slot(Boolean(dropHere && above), true))
             .child(row)
             .child(slot(Boolean(dropHere && !above), false));
@@ -288,8 +316,8 @@ export default class StudioDock extends View {
       .child(
         h_flex().id("dock-head").flex_none().h(30).px(8).items_center().gap(10)
           .child(div().w(30).flex_none().flex().justify_center().child(svg("mods/workspace-chrome/layers.svg").size(15).text_color(t.muted)))
-          .child(div().flex_1().text_size(11).font_semibold().text_color(t.muted).child("SPACES"))
-          .when(blockedTotal > 0, (el) => el.child(div().flex_none().px(6).h(16).flex().items_center().rounded(8).bg(t.blocked + "26").text_size(10).font_semibold().text_color(t.blocked).child(`${blockedTotal}`))))
+          .child(div().flex_1().min_w(0).truncate().text_size(11).font_semibold().text_color(t.muted).child("SPACES"))
+          .child(this.filterControl(t, mode)))
       // Only the spaces scroll; the head and "New space" stay in view.
       .child(v_flex().id("dock-list").gap(6).when(this.docked, (el) => el.flex_1().min_h(0).overflow_y_scroll())
         .when(this.returning, (el) => el.opacity(this.faded ? 0.85 : 1).transition("opacity", { duration: 240, easing: "ease-out" }))

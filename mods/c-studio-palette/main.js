@@ -142,8 +142,12 @@ export default class StudioPalette extends View {
     }));
     const pinItems = f?.tab ? [{ kind: "action", key: "act:pin", label: isPinned(f.tab) ? "Unpin tab" : "Pin tab", hint: "⌃⌘P", icon: "⌖", go: () => togglePin(f.tab) }] : [];
     const agent = f?.pane ? agents().find((a) => a.pane === f.pane) : null;
+    // Twin of the dock's filter (c-studio-dock/filter.js): idle sessions hidden in the dock, or not.
+    const activeOnly = shared("c-studio-dock.filter") === "active";
+    const filterItems = [{ kind: "action", key: "act:dock-filter", label: activeOnly ? "Sessions: show all" : "Sessions: show active only", hint: "⇧⌘A", icon: "◐",
+      go: () => setShared("c-studio-dock.filter", activeOnly ? "all" : "active") }];
     const copyItems = agent ? [{ kind: "action", key: "act:copy-answer", label: "Copy last answer", sub: "Agent", icon: "⧉", go: (cx) => copyAnswer(agent.address, cx) }] : [];
-    const acts = [...spaceItems, ...moveItems, ...agentItems, ...pinItems, ...copyItems, ...ACTIONS.map((a) => ({ kind: "action", key: `act:${a.label}`, ...a }))];
+    const acts = [...spaceItems, ...moveItems, ...agentItems, ...pinItems, ...copyItems, ...filterItems, ...ACTIONS.map((a) => ({ kind: "action", key: `act:${a.label}`, ...a }))];
     const words = this.filter.toLowerCase().split(/\s+/).filter(Boolean);
     const list = this.scope ? tabs : [...tabs, ...parked, ...acts];
     if (!words.length && this.scope) return list;

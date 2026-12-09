@@ -2,6 +2,7 @@
   "layout:c-studio": {
     "cmd-.": "c-studio-tabs.mc",
     "cmd-b": "c-studio-dock.toggle",
+    "cmd-shift-a": "c-studio-dock.filter",
     "cmd-j": "c-studio-tabs.waiting",
     "cmd-k": "mod.open:c-studio-palette",
     "cmd-p": "mod.open:c-studio-palette",
