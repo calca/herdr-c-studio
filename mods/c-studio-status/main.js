@@ -117,13 +117,15 @@ export default class WorkspaceStatus extends View {
   }
 
   async checkUpdate(cx) {
-    const st = shared(UPDATE);
-    if (this.checkingUpdate || (st?.checked_at && Date.now() - st.checked_at < CHECK_EVERY)) return;
+    if (this.checkingUpdate) return;
     this.checkingUpdate = true;
     try {
       let inst = null;
       try { inst = JSON.parse(await readTextFile(`${appHome()}/c-studio.json`) ?? "null"); } catch { inst = null; }
       if (!inst?.version) return;
+      // A reinstall changes the version: check again rather than trust the last result.
+      const st = shared(UPDATE);
+      if (st?.checked_at && st.installed === inst.version && Date.now() - st.checked_at < CHECK_EVERY) return;
       const run = (cmd, args, timeout = 20000) => exec(cmd, args, { timeout }).catch(() => ({ code: 1, stdout: "", stderr: "" }));
       let tags = [], git = false;
       if (inst.source) {
