@@ -141,3 +141,20 @@ export function onColor(hex) {
   });
   return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.45 ? "#1d1d1f" : "#ffffff";
 }
+
+// Mission Control's factory switch, the only on/off: off always works; on only when the factory
+// engine reports its settings ready (status.ready, from c-studio-factory/config.js readiness).
+export function switchState(on, status) {
+  if (on) return { enabled: true, tip: "Turn the factory off" };
+  const r = status?.ready;
+  return r?.ok ? { enabled: true, tip: "Turn the factory on" } : { enabled: false, tip: r?.why ?? "Checking the factory's settings…" };
+}
+
+// What a click on the switch does: "on", "off", "ask" (off while agents work: let them finish or
+// stop now) or "none" (not ready to turn on).
+export function switchClick(on, status, sessionCount) {
+  if (on) return sessionCount > 0 ? "ask" : "off";
+  return switchState(false, status).enabled ? "on" : "none";
+}
+
+export const offDetail = (n) => `${n} agent${n === 1 ? " is" : "s are"} working.`;

@@ -1,8 +1,8 @@
 // The Factory engine. As a pane it is an invisible host holding the lease; opened as a
-// dialog it is the Factory's settings (Mission Control is where it is watched).
+// dialog it is the Factory's settings only (Mission Control is where it is watched, switched on and stopped).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Popup } from "gpui-base";
-import { shared, setShared, props, spaces, panes, agents, theme, closeOverlay, openOverlay, exec, readTextFile, writeTextFile, home, appHome, nextCommand } from "herdr";
+import { shared, setShared, props, spaces, panes, agents, theme, closeOverlay, exec, readTextFile, writeTextFile, home, appHome, nextCommand } from "herdr";
 import { canLead } from "./lease.js";
 import { resolveUrl, createKanzo, curlFetch } from "./kanzo.js";
 import { emptyStore, configFor, withConfig, readiness, programsFrom, detectPrograms } from "./config.js";
@@ -38,6 +38,8 @@ export default class StudioFactory extends View {
     this.leading = false;
     if (props()?.overlay) return this.initDialog(cx);
     this.leaderSince = null;
+    // Detect the agent programs once, so the published readiness is known while the factory is idle.
+    this.programsNow();
     this.prev = null; // the last board seen by this leader (ref -> task); null until seeded
     // Kanzo's MCP DELETE cap waits on the step loop's async cx (set below); until then it doesn't wait.
     this.loopCx = null;
@@ -90,7 +92,7 @@ export default class StudioFactory extends View {
       this.leaderSince = null;
       this.prev = null;
       const cur = shared(STATUS);
-      const off = buildStatus({ on: false, sessions: [], cap: configFor(store, store.space).cap, tasks: null, error: null });
+      const off = buildStatus({ on: false, sessions: [], cap: configFor(store, store.space).cap, tasks: null, error: null, ready: this.readyNow(store) });
       if (cur && JSON.stringify(cur) !== JSON.stringify(off)) setShared(STATUS, off);
       return;
     }
@@ -161,7 +163,7 @@ export default class StudioFactory extends View {
   async step() {
     if (this.busy || !this.leading) return;
     this.busy = true;
-    let fields = { on: false, cap: configFor(readStore(), readStore().space).cap, tasks: null, error: null };
+    let fields = { on: false, cap: configFor(readStore(), readStore().space).cap, tasks: null, error: null, ready: this.readyNow(readStore()) };
     try {
       const stopError = await this.handleStop();
       if (stopError) this.hold = { error: stopError, left: 3 };
@@ -180,7 +182,7 @@ export default class StudioFactory extends View {
     const ready = readiness(store, spaces().filter(mine).map((x) => x.id), (await this.programsNow()).map((p) => p.key));
     const on = store.on && ready.ok;
     if (!on) this.skip.clear();
-    const out = { on, cap: c.cap, tasks: null, error: store.on && !ready.ok ? ready.why : null };
+    const out = { on, cap: c.cap, tasks: null, error: store.on && !ready.ok ? ready.why : null, ready };
     // Not ready blocks only new starts; sessions are still watched while the project is known.
     if (!c.project) return out;
     const kanzo = await this.kanzo();
@@ -502,13 +504,6 @@ export default class StudioFactory extends View {
     cx.notify();
   }
 
-  start(cx) {
-    const s = readStore();
-    if (!readiness(s, spaces().filter(mine).map((x) => x.id), this.programs().map((p) => p.key)).ok) return;
-    writeStore({ on: true });
-    cx.notify();
-  }
-
   // The launcher's cached list when this machine has one, else a detection cached in this instance.
   programs() {
     const cached = (shared("new-menu.agents") ?? {})[""];
@@ -520,20 +515,14 @@ export default class StudioFactory extends View {
     return this.programs();
   }
 
-  close() {
-    closeOverlay(props().overlay);
+  // Readiness as Mission Control's switch reads it (status.ready); null until the programs are known.
+  readyNow(store) {
+    if (!(shared("new-menu.agents") ?? {})[""] && !this.detected) return null;
+    return readiness(store, spaces().filter(mine).map((x) => x.id), this.programs().map((p) => p.key));
   }
 
-  askStopNow() {
-    const n = (shared(SESSIONS) ?? []).length;
-    openOverlay({
-      mod: "confirm", kind: "dialog", width: 400, height: 190,
-      props: {
-        title: "Stop the factory now?",
-        detail: n ? `This closes ${n} factory tab${n === 1 ? "" : "s"}, including work in progress.` : "No factory tabs are open; the factory just turns off.",
-        command: { name: "c-studio-factory.stop-now" },
-      },
-    });
+  close() {
+    closeOverlay(props().overlay);
   }
 
   render(cx) {
@@ -546,7 +535,6 @@ export default class StudioFactory extends View {
     const c = configFor(store, space);
     const programs = this.programs();
     const ready = readiness(store, list.map((s) => s.id), programs.map((p) => p.key));
-    const sessions = shared(SESSIONS) ?? [];
     const locked = Boolean(store.on);
     const line = fg + "12";
 
@@ -599,12 +587,6 @@ export default class StudioFactory extends View {
       .child(div().w(26).flex().justify_center().text_size(12.5).font_medium().text_color(fg).child(String(c.cap)))
       .child(stepBtn("cap-up", "plus", c.cap < 6, () => space && this.setConfig({ cap: c.cap + 1 }, cx)));
 
-    const sw = div().id("factory-switch").w(34).h(20).p(2).flex_none().flex().items_center().rounded(10)
-      .bg(store.on ? t.accent : fg + "26").when(store.on, (d) => d.justify_end())
-      .when(store.on || ready.ok, (d) => d.cursor_pointer().on_click(() => (store.on ? (writeStore({ on: false }), cx.notify()) : this.start(cx))))
-      .when(!store.on && !ready.ok, (d) => d.opacity(0.5))
-      .child(div().size(16).rounded(8).bg("#ffffff").shadow_sm());
-
     const button = (id, label, primary, action) => div().id(id).h(28).px(14).flex().items_center().rounded(7).cursor_pointer()
       .text_size(13).font_medium().bg(primary ? t.accent : t.raised).text_color(primary ? t.accent_foreground : fg)
       .hover((s) => s.opacity(0.85)).on_click(action).child(label);
@@ -621,8 +603,8 @@ export default class StudioFactory extends View {
     const error = shared(STATUS)?.error ?? null;
     const note = error ? div().flex_1().min_w(0).text_size(12).text_color(t.blocked).child(error)
       : !store.on && !ready.ok ? div().flex_1().min_w(0).text_size(12).text_color(t.muted).child(ready.why)
-      : locked ? div().flex_1().min_w(0).text_size(12).text_color(t.muted).child("Turn the factory off to change its settings.")
-      : div().flex_1();
+      : locked ? div().flex_1().min_w(0).text_size(12).text_color(t.muted).child("Turn the factory off in Mission Control to change its settings.")
+      : div().flex_1().min_w(0).text_size(12).text_color(t.muted).child("Turn the factory on in Mission Control.");
 
     return v_flex().id("c-studio-factory").size_full().p(20).gap(14).bg(t.popover.slice(0, 7) + "eb")
       .on_key_down((e, kcx) => {
@@ -630,11 +612,9 @@ export default class StudioFactory extends View {
         if (e.key === "escape" && this.menu) { this.menu = null; kcx.notify(); } else this.close();
         kcx.stop_propagation();
       })
-      .child(h_flex().gap(12).items_start()
-        .child(v_flex().flex_1().min_w(0).gap(3)
-          .child(div().text_size(15).font_semibold().text_color(fg).child("Factory"))
-          .child(div().w_full().text_size(12.5).text_color(t.muted).child("Agents take the project's tasks, each in its own worktree.")))
-        .child(div().flex_none().pt(2).child(sw)))
+      .child(v_flex().gap(3)
+        .child(div().text_size(15).font_semibold().text_color(fg).child("Factory"))
+        .child(div().w_full().text_size(12.5).text_color(t.muted).child("Agents take the project's tasks, each in its own worktree.")))
       .child(v_flex().id("factory-form").flex_1().min_h(0).overflow_y_scroll().gap(14)
         .child(group("g-main",
           row("r-space", "Space", spaceControl),
@@ -651,8 +631,6 @@ export default class StudioFactory extends View {
               div().w(190).child(Input.new(m.input).w_full().text_size(12.5)), i === all.length - 1)))))))
       .child(h_flex().gap(10).items_center()
         .child(note)
-        .when(sessions.length > 0, (el) => el.child(div().id("stop-now").h(28).px(10).flex().items_center().rounded(7).cursor_pointer()
-          .text_size(13).text_color(t.blocked).hover((h) => h.bg(t.blocked + "1a")).on_click(() => this.askStopNow()).child("Stop now…")))
         .child(button("done", "Done", true, () => this.close())));
   }
 }

@@ -39,7 +39,7 @@ test("buildStatus reports toMerge, goals and leadCap, replacing review/reviews/d
   const tasks = [{ ref: "p#2", id: 2, title: "T", status: "review", escalated: true, tags: ["merge"], waiting: [], priority: 2, position: 0 }];
   const out = buildStatus({ on: true, sessions: [s], cap: 2, tasks, error: undefined, stats: { "p#2": { added: 3, removed: 1, files: 1 } }, summaries: { "p#2": "Done" }, results: { x: { ok: true } } });
   assert.deepEqual(out, {
-    on: true, running: 1, cap: 2, toMerge: 1, error: null, loaded: true, goals: [], leadCap: 1, results: { x: { ok: true } },
+    on: true, running: 1, cap: 2, toMerge: 1, error: null, loaded: true, ready: null, goals: [], leadCap: 1, results: { x: { ok: true } },
     queue: [], working: [{ ref: "p#1", id: undefined, title: "p#1", role: undefined, terminal: null }],
     merge: [{ ref: "p#2", id: 2, title: "T", summary: "Done", stats: { added: 3, removed: 1, files: 1 } }],
     needs: [], done: [],
@@ -48,6 +48,7 @@ test("buildStatus reports toMerge, goals and leadCap, replacing review/reviews/d
   assert.equal(buildStatus({ on: false, sessions: [], cap: 3, tasks: null }).toMerge, 0);
   assert.equal(buildStatus({ on: false, sessions: [], cap: 3, tasks: null }).loaded, false);
   assert.equal(out.loaded, true);
+  assert.deepEqual(buildStatus({ on: false, sessions: [], cap: 3, tasks: null, ready: { ok: false, why: "Pick a Kanzo project" } }).ready, { ok: false, why: "Pick a Kanzo project" });
 });
 test("boardOf splits the project into needs-you, queue, working, review (merge) and done", () => {
   const t = (id, more) => ({ id, ref: `p#${id}`, title: `T${id}`, status: "todo", human: false, escalated: false, waiting: [], tags: [], priority: 2, position: id, ...more });

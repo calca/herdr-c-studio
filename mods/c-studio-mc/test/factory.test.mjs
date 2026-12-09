@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { withRequest, workingNote, needsNote, boardSig, worktreeFolder, clickAction, panelRect, kanzoBase, taskUrl, relocate, buttonClick, boardUrl, spaceAccent, onColor, mergeBlocked, BOARD_COLUMNS, showDone, doneWidth, doneNote, leadNote, chipText, MERGE_RETRY_MS, noticeOf } from "../factory.js";
+import { withRequest, workingNote, needsNote, boardSig, worktreeFolder, clickAction, panelRect, kanzoBase, taskUrl, relocate, buttonClick, boardUrl, spaceAccent, onColor, mergeBlocked, BOARD_COLUMNS, showDone, doneWidth, doneNote, leadNote, chipText, MERGE_RETRY_MS, noticeOf, switchState, switchClick, offDetail } from "../factory.js";
 
 test("withRequest keeps the requests already there", () => {
   const theirs = { id: "a", kind: "merge", ref: "p#1" };
@@ -143,4 +143,26 @@ test("doneWidth: a fifth of the board while Done fits, 0 once it folds", () => {
   assert.equal(doneWidth(1440, true), 0);
   assert.equal(doneWidth(1900, true), Math.floor((1900 - 64 - 380 - 64) / 5));
   assert.equal(doneWidth(undefined, false), 0);
+});
+
+test("switchState turns on only when the engine reports ready, and off always", () => {
+  assert.deepEqual(switchState(true, { ready: { ok: false, why: "Pick a space" } }), { enabled: true, tip: "Turn the factory off" });
+  assert.deepEqual(switchState(false, { ready: { ok: true, why: null } }), { enabled: true, tip: "Turn the factory on" });
+  assert.deepEqual(switchState(false, { ready: { ok: false, why: "claude is not installed" } }), { enabled: false, tip: "claude is not installed" });
+  assert.equal(switchState(false, { ready: null }).enabled, false);
+  assert.equal(switchState(false, undefined).enabled, false);
+});
+
+test("switchClick asks before turning off only while agents work", () => {
+  const ready = { ready: { ok: true, why: null } };
+  assert.equal(switchClick(true, ready, 0), "off");
+  assert.equal(switchClick(true, ready, 2), "ask");
+  assert.equal(switchClick(false, ready, 0), "on");
+  assert.equal(switchClick(false, { ready: { ok: false, why: "Pick a space" } }, 0), "none");
+  assert.equal(switchClick(false, undefined, 3), "none");
+});
+
+test("offDetail counts the working agents", () => {
+  assert.equal(offDetail(1), "1 agent is working.");
+  assert.equal(offDetail(3), "3 agents are working.");
 });

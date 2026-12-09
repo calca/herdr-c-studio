@@ -2,13 +2,13 @@
 // It is a layout of its own (layouts/c-studio-mc.json), so the dock and the
 // terminals step aside and the window glass shows behind the cards.
 import { View, div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Popup } from "gpui-base";
 import { spaces, agents, panes, run, theme, shared, setShared, window, layoutOptions, settings, hc, openOverlay, closeOverlay, nextCommand, home, exec, readTextFile } from "herdr";
 import { parsePrompt, keysFor } from "./prompt.js";
 import { factoryDot, factoryIconColor, factoryShown, mixTint } from "./ctas.js";
 import { withRequest, requestId, workingNote, needsNote, GOAL_WORDS, boardSig, worktreeFolder, mergeBlocked,
   PANEL_MIN_WIDTH, clickAction, kanzoBase, taskUrl, plain, panelRect, PANEL_WIDTH,
-  relocate, buttonClick, boardUrl, spaceAccent, onColor, noticeOf, NOTICE_MS, showDone, doneWidth, COLUMN_MIN, doneNote, leadNote, chipText } from "./factory.js";
+  relocate, buttonClick, boardUrl, spaceAccent, onColor, noticeOf, NOTICE_MS, showDone, doneWidth, COLUMN_MIN, doneNote, leadNote, chipText, switchState, switchClick, offDetail } from "./factory.js";
 import { openReusingTab } from "./open-tab.js";
 
 const SCOPE = "c-studio-mc.space";
@@ -231,6 +231,7 @@ export default class MissionControl extends View {
     setShared(VIEW, v);
     this.watch();
     if (v !== "factory" && this.selected) this.unselect(cx);
+    this.offAsk = false;
     cx?.notify();
   }
 
@@ -409,6 +410,26 @@ export default class MissionControl extends View {
     this.close(cx);
   }
 
+  // The factory switch. Turning it off while agents work asks first (offAsk): let them finish
+  // (just off: nothing new starts) or stop now (the engine's stop-now closes their tabs).
+  setFactoryOn(on, cx) {
+    this.offAsk = false;
+    setShared(FACTORY, { ...(shared(FACTORY) ?? {}), on });
+    cx.notify();
+  }
+
+  stopFactoryNow(cx) {
+    this.offAsk = false;
+    run("c-studio-factory.stop-now", {});
+    cx.notify();
+  }
+
+  closeOffAsk(cx) {
+    this.offAsk = false;
+    this.offAskClosed = Date.now();
+    cx.notify();
+  }
+
   render() {
     const stop = (_e, cx) => cx.stop_propagation();
     const fade = { duration: this.leaving ? OUT : 260, easing: "ease-out" };
@@ -435,6 +456,7 @@ export default class MissionControl extends View {
     const fs = shared(FACTORY_STATUS);
     const project = store.spaces?.[store.space]?.project ?? null;
     const view = shared(VIEW) === "factory" ? "factory" : "agents";
+    const asking = Boolean(this.offAsk) && view === "factory" && Boolean(store.on) && (shared(FACTORY_SESSIONS) ?? []).length > 0;
     const jobs = new Map((shared(FACTORY_SESSIONS) ?? []).map((x) => [x.terminal, x]));
     const job = (a) => jobs.get(a.address) ?? null;
     const w = window();
@@ -581,12 +603,41 @@ export default class MissionControl extends View {
       const on = Boolean(store.on);
       const spaceName = spaces().find((x) => x.id === store.space)?.name;
       const agentsLine = !on ? "Off" : `${fs?.running ?? 0} of ${fs?.cap ?? 0} agents`;
-      const sw = div().id("mc-factory-switch").w(34).h(20).p(2).flex_none().flex().items_center().rounded(10).cursor_pointer()
-        .bg(on ? t.accent : fg + "26").when(on, (d) => d.justify_end())
-        .on_mouse_down("left", stop).on_click((_e, cx) => { setShared(FACTORY, { ...store, on: !on }); cx.notify(); })
-        .child(div().size(16).rounded(8).bg("#ffffff"));
+      // The factory's only on/off. Like the settings dialog's old start, it turns on only when ready.
+      const swState = switchState(on, fs);
       const agentOf = new Map(agents().map((a) => [a.address, a]));
       const sessions = shared(FACTORY_SESSIONS) ?? [];
+      const sw = div().id("mc-factory-switch").w(34).h(20).p(2).flex_none().flex().items_center().rounded(10)
+        .bg(on ? t.accent : fg + "26").when(on, (d) => d.justify_end())
+        .when(swState.enabled, (d) => d.cursor_pointer())
+        .when(!swState.enabled, (d) => d.opacity(0.5))
+        .when(!asking, (d) => d.tooltip(swState.tip))
+        .on_mouse_down("left", stop).on_click((_e, cx) => {
+          // A press on the switch also lands outside the open popover, which has just closed it.
+          if (Date.now() - (this.offAskClosed ?? 0) < 400) return;
+          const act = switchClick(Boolean(shared(FACTORY)?.on), shared(FACTORY_STATUS), (shared(FACTORY_SESSIONS) ?? []).length);
+          if (act === "ask") { this.offAsk = true; cx.notify(); } else if (act === "on" || act === "off") this.setFactoryOn(act === "on", cx);
+        })
+        .child(div().size(16).rounded(8).bg("#ffffff"));
+      // Turning off while agents work: a small popover under the switch. Enter lets them finish; Esc
+      // or a press outside cancels.
+      const red = t.ansi1 ?? t.blocked;
+      const askBtn = (id, label, primary, action) => div().id(id).h(28).px(12).flex().items_center().rounded(7).cursor_pointer()
+        .text_size(13).font_medium()
+        .when(primary, (d) => d.bg(t.accent).text_color(t.accent_foreground).hover((h) => h.opacity(0.85)))
+        .when(!primary, (d) => d.bg(fg + "12").text_color(red).hover((h) => h.bg(red + "1f")))
+        .on_mouse_down("left", stop).on_click((_e, cx) => action(cx))
+        .child(label);
+      const offCard = v_flex().id("mc-off-ask").w(280).mt(8).p(14).gap(12).rounded(10)
+        .bg(t.popover.slice(0, 7)).border(1).border_color(fg + "1a").shadow_lg()
+        .on_mouse_down("left", stop).on_mouse_down_out((_e, cx) => this.closeOffAsk(cx))
+        .child(v_flex().gap(3)
+          .child(div().text_size(13).font_semibold().text_color(fg).child("Turn the factory off?"))
+          .child(div().text_size(12.5).text_color(t.muted).child(offDetail(sessions.length))))
+        .child(h_flex().gap(8).justify_end()
+          .child(askBtn("mc-off-stop", "Stop now", false, (cx) => this.stopFactoryNow(cx)))
+          .child(askBtn("mc-off-finish", "Let them finish", true, (cx) => this.setFactoryOn(false, cx))));
+      const switchEl = Popup.new("mc-off-pop", sw).anchor("top_right").when(asking, (el) => el.content(offCard));
       const sessionOf = (ref, role) => sessions.find((x) => x.ref === ref && x.role === role);
       // Card clicks: the Tasks panel when it fits, else the agent's session, else Kanzo.
       const wide = this.width >= PANEL_MIN_WIDTH;
@@ -754,7 +805,7 @@ export default class MissionControl extends View {
             .on_mouse_down("left", stop).on_click(() => this.openKanzo(null))
             .tooltip("Open Kanzo board")
             .child(svg("mods/c-studio-mc/kanban.svg").size(15)))
-          .child(sw))
+          .child(switchEl))
         .when(loading, (el) => el.child(h_flex().id("mc-goals-skeleton").flex_none().px(20).py(10).gap(8).items_center()
           .border_b(1).border_color(fg + "14")
           .child(shimmer(h_flex().h(30).w(250).pl(10).pr(12).gap(8).items_center().rounded(15).bg(fg + "0a").border(1).border_color(fg + "0f")
@@ -809,6 +860,12 @@ export default class MissionControl extends View {
       })
       .on_key_down((e, cx) => {
         const k = e.key, n = Math.max(1, ordered.length);
+        if (asking) {
+          if (k === "enter") this.setFactoryOn(false, cx);
+          else if (k === "escape") this.closeOffAsk(cx);
+          else return;
+          return cx.stop_propagation();
+        }
         if (this.sheet) {
           if (k === "escape") this.closeSheet(cx);
           else if (k === "enter" && e.modifiers.platform) this.submitGoal(cx);

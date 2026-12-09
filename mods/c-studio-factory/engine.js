@@ -32,11 +32,13 @@ export function parseDo(result) {
 // The tab of a terminal, when the reply names only the terminal (panes() entries).
 export const findTab = (panes, terminal) => panes.find((p) => p.terminal === terminal)?.tab ?? null;
 
-export function buildStatus({ on, sessions, cap, tasks, error, stats, summaries, results, now }) {
+// `ready`: the settings' readiness ({ok, why}, config.js) or null when not yet known; Mission
+// Control's switch turns the factory on only when it is ok, and says `why` when it isn't.
+export function buildStatus({ on, sessions, cap, tasks, error, stats, summaries, results, now, ready }) {
   const board = boardOf(tasks, sessions, stats, summaries, now);
   return {
     // `loaded`: built from a real board read (Mission Control shows a skeleton until then).
-    on: !!on, running: (sessions ?? []).length, cap, error: error ?? null, loaded: Array.isArray(tasks), ...board,
+    on: !!on, running: (sessions ?? []).length, cap, error: error ?? null, loaded: Array.isArray(tasks), ready: ready ?? null, ...board,
     goals: goalsOf(tasks), leadCap: leadCap(cap), results: results ?? {},
   };
 }
